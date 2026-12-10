@@ -1,7 +1,6 @@
 --!strict
 -- Landscape Transparent UI + Draggable Watermark Icon + Auto-Scale Mobile/PC
--- Delete ALL RopeConstraint, RodConstraint, SpringConstraint in Workspace (No Anchored Check)
--- Success Pop Notif + Live Theme Tab BG + TweenService 360 Gradient
+-- Anti-Spam Pop Notif (Max 3 + Cooldown) + Clean Tween/Memory + Live Theme Tab BG + TweenService 360 Gradient
 -- Core Logic: Attachment1 + Network Retain + Torque (100k) + AlignPosition (Resp 200)
 -- Watermark: By anjaszrelaxz and Bob
 
@@ -153,15 +152,14 @@ local savedCameraCFrame: CFrame? = nil
 local orbitAngle = 0
 local elapsedTime = 0
 local scanAccum = 0
-local ropeScanAccum = 0
 local hookAttached = false
 local lastDetectedCount = 0
 local totalRopeDeleted = 0
-local mapRopeDetectedCount = 0
+local lastNotifByKey: {[string]: number} = {}
 
 local refreshAllThemeUI: (() -> ())? = nil
 local refreshPlayersUI: (() -> ())? = nil
-local pushPopNotif: ((titleText: string, detailText: string) -> ())? = nil
+local pushPopNotif: ((titleText: string, detailText: string, cooldownSec: number?) -> ())? = nil
 local playClickSound: (() -> ())? = nil
 
 --// =========================================================================
@@ -242,13 +240,6 @@ local function initNetwork()
 
 		local conn = RunService.Heartbeat:Connect(function()
 			safeSetSimulationRadius()
-			for _, p in ipairs(g.Network.BaseParts) do
-				if typeof(p) == "Instance" and p:IsA("BasePart") and p:IsDescendantOf(Workspace) then
-					pcall(function()
-						p.AssemblyLinearVelocity = g.Network.Velocity
-					end)
-				end
-			end
 		end)
 		table.insert(activeConnections, conn)
 	end
@@ -259,7 +250,7 @@ end
 local Network = initNetwork()
 
 --// =========================================================================
---// AUTO-DETECT & DELETE ALL ROPE / ROD / SPRING IN WORKSPACE
+--// ROPE / ROD / SPRING DELETE & FORCEPART LOGIC
 --// =========================================================================
 local function isRopeLikeConstraint(inst: Instance): boolean
 	return inst:IsA("RopeConstraint") or inst:IsA("RodConstraint") or inst:IsA("SpringConstraint")
@@ -277,35 +268,21 @@ local function deleteRopeConstraint(c: Instance): boolean
 	return false
 end
 
-local function scanAndAutoDeleteMapRopes(notifySuccess: boolean?): (number, number)
-	local detected = 0
+local function cleanMapRopesOnce(notifySuccess: boolean?): number
 	local deleted = 0
-
 	for _, desc in ipairs(Workspace:GetDescendants()) do
-		if isRopeLikeConstraint(desc) then
-			detected += 1
-			if Config.AutoDeleteRope then
-				if deleteRopeConstraint(desc) then
-					deleted += 1
-				end
+		if isRopeLikeConstraint(desc) and Config.AutoDeleteRope then
+			if deleteRopeConstraint(desc) then
+				deleted += 1
 			end
 		end
 	end
-
-	mapRopeDetectedCount = detected
-
 	if deleted > 0 and notifySuccess and pushPopNotif then
-		pushPopNotif("AUTO DELETE ROPE BERHASIL", string.format("%d rope/rod/spring terhapus (Total: %d)", deleted, totalRopeDeleted))
-	elseif detected > 0 and not Config.AutoDeleteRope and notifySuccess and pushPopNotif then
-		pushPopNotif("ROPE TERDETEKSI DI MAP", string.format("%d rope/rod/spring ditemukan (Auto Delete OFF)", detected))
+		pushPopNotif("AUTO DELETE ROPE BERHASIL", string.format("%d rope terhapus (Total: %d)", deleted, totalRopeDeleted), 2.5)
 	end
-
-	return detected, deleted
+	return deleted
 end
 
---// =========================================================================
---// FORCEPART & AUTO-DETECT SCANNING LOGIC
---// =========================================================================
 local function isInCharacter(part: BasePart): boolean
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr.Character and part:IsDescendantOf(plr.Character) then
@@ -364,6 +341,7 @@ local function ForcePart(v: Instance): boolean
 
 	pcall(function()
 		part.CanCollide = false
+		part.AssemblyAngularVelocity = Vector3.zero
 	end)
 
 	local Torque = Instance.new("Torque")
@@ -392,7 +370,7 @@ local function ForcePart(v: Instance): boolean
 	end
 
 	if deletedHere > 0 and pushPopNotif then
-		pushPopNotif("AUTO DELETE ROPE BERHASIL", string.format("%d constraint pada part terhapus", deletedHere))
+		pushPopNotif("AUTO DELETE ROPE BERHASIL", string.format("%d rope pada part terhapus", deletedHere), 2.5)
 	end
 
 	return true
@@ -441,7 +419,7 @@ local function scanNearbyParts(notifyOnNew: boolean?): number
 
 	local totalNow = countTracked()
 	if notifyOnNew and newlyAdded > 0 and pushPopNotif then
-		pushPopNotif("AUTO-DETECT PART", string.format("+%d part baru terdeteksi (Total: %d)", newlyAdded, totalNow))
+		pushPopNotif("AUTO-DETECT PART", string.format("+%d part baru terdeteksi (Total: %d)", newlyAdded, totalNow), 3.0)
 	end
 	lastDetectedCount = totalNow
 	return newlyAdded
@@ -471,14 +449,9 @@ setupAnchor()
 if not hookAttached then
 	hookAttached = true
 	Workspace.DescendantAdded:Connect(function(desc: Instance)
-		if isRopeLikeConstraint(desc) then
-			mapRopeDetectedCount += 1
-			if Config.AutoDeleteRope then
-				if deleteRopeConstraint(desc) and pushPopNotif then
-					pushPopNotif("AUTO DELETE ROPE BERHASIL", desc.ClassName .. " baru di map langsung dihapus")
-				end
-			elseif pushPopNotif then
-				pushPopNotif("AUTO-DETECT ROPE", desc.ClassName .. " baru terdeteksi di map")
+		if isRopeLikeConstraint(desc) and Config.AutoDeleteRope then
+			if deleteRopeConstraint(desc) and pushPopNotif then
+				pushPopNotif("AUTO DELETE ROPE BERHASIL", desc.ClassName .. " baru langsung dihapus", 2.5)
 			end
 			return
 		end
@@ -488,7 +461,7 @@ if not hookAttached then
 				local totalNow = countTracked()
 				if totalNow ~= lastDetectedCount and pushPopNotif then
 					lastDetectedCount = totalNow
-					pushPopNotif("AUTO-DETECT AKTIF", string.format("Part baru masuk & terkunci (Total: %d)", totalNow))
+					pushPopNotif("AUTO-DETECT AKTIF", string.format("Part baru masuk & terkunci (Total: %d)", totalNow), 3.0)
 				end
 			end
 		end
@@ -528,7 +501,7 @@ local function toggleSpectate(targetPlr: Player?)
 	if not targetPlr or targetPlr == LocalPlayer or (Config.TargetPlayer == targetPlr and Config.Spectating) then
 		resetCameraView()
 		if pushPopNotif then
-			pushPopNotif("CAMERA VIEW", "Kembali ke kamera avatar sendiri")
+			pushPopNotif("CAMERA VIEW", "Kembali ke kamera avatar sendiri", 1.2)
 		end
 		return
 	end
@@ -549,7 +522,7 @@ local function toggleSpectate(targetPlr: Player?)
 		cam.CameraType = Enum.CameraType.Custom
 		cam.CameraSubject = (targetHum or targetRoot) :: Instance
 		if pushPopNotif then
-			pushPopNotif("VIEW PLAYER", "Sedang melihat @" .. targetPlr.Name)
+			pushPopNotif("VIEW PLAYER", "Sedang melihat @" .. targetPlr.Name, 1.2)
 		end
 	else
 		resetCameraView()
@@ -563,7 +536,7 @@ local function teleportToPlayer(targetPlr: Player?)
 	if myRoot and targetRoot and LocalPlayer.Character then
 		LocalPlayer.Character:PivotTo(targetRoot.CFrame * CFrame.new(0, 0, 4))
 		if pushPopNotif then
-			pushPopNotif("TELEPORT", "Berpindah ke @" .. targetPlr.Name)
+			pushPopNotif("TELEPORT", "Berpindah ke @" .. targetPlr.Name, 1.2)
 		end
 	end
 end
@@ -587,7 +560,7 @@ local function movePartsToPlayer(targetPlr: Player?)
 	end
 	local added = scanNearbyParts(false)
 	if pushPopNotif then
-		pushPopNotif("PART -> PLAYER", string.format("Target @%s (+%d part)", targetPlr.Name, added))
+		pushPopNotif("PART -> PLAYER", string.format("Target @%s (+%d part)", targetPlr.Name, added), 1.5)
 	end
 end
 
@@ -612,7 +585,7 @@ LocalPlayer.CharacterAdded:Connect(function()
 end)
 
 --// =========================================================================
---// UI HELPERS (CLICK SOUND + TWEEN 360 GRADIENT + LIVE TAB BG + POP TEXT)
+--// UI HELPERS (CLICK SOUND + TWEEN 360 GRADIENT + LIVE TAB BG + ANTI-SPAM POP)
 --// =========================================================================
 local function createCorner(parent: Instance, radius: number): UICorner
 	local c = Instance.new("UICorner")
@@ -641,6 +614,7 @@ local function addTextStroke(label: GuiObject, thickness: number?, color: Color3
 end
 
 local allSpinGradients: {UIGradient} = {}
+local activeSpinTweens: {Tween} = {}
 
 local function attachTween360Gradient(target: Instance, durationSec: number?): UIGradient
 	local grad = Instance.new("UIGradient")
@@ -660,7 +634,7 @@ local function attachTween360Gradient(target: Instance, durationSec: number?): U
 	local function spinLoop()
 		if not active or not grad.Parent then return end
 		if not Config.GradientSpin then
-			task.delay(0.25, spinLoop)
+			task.delay(0.3, spinLoop)
 			return
 		end
 		grad.Rotation = 0
@@ -669,6 +643,7 @@ local function attachTween360Gradient(target: Instance, durationSec: number?): U
 			TweenInfo.new(dur, Enum.EasingStyle.Linear, Enum.EasingDirection.Out),
 			{Rotation = 360}
 		)
+		table.insert(activeSpinTweens, tw)
 		tw.Completed:Connect(function(state: Enum.PlaybackState)
 			if state == Enum.PlaybackState.Completed and active and grad.Parent then
 				spinLoop()
@@ -749,15 +724,19 @@ local function makeDraggable(
 end
 
 local function buildUI()
+	for _, tw in ipairs(activeSpinTweens) do
+		pcall(function() tw:Cancel() end)
+	end
+	table.clear(activeSpinTweens)
 	table.clear(allSpinGradients)
 
-	local existing = PlayerGui:FindFirstChild("AnjasAllRopeDeleteUI")
+	local existing = PlayerGui:FindFirstChild("AnjasCleanPopUI")
 	if existing then existing:Destroy() end
 
 	local th = currentTheme()
 
 	local gui = Instance.new("ScreenGui")
-	gui.Name = "AnjasAllRopeDeleteUI"
+	gui.Name = "AnjasCleanPopUI"
 	gui.ResetOnSpawn = false
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	gui.DisplayOrder = 100
@@ -779,33 +758,54 @@ local function buildUI()
 
 	local notifHolder = Instance.new("Frame")
 	notifHolder.Name = "PopNotifHolder"
-	notifHolder.Size = UDim2.fromOffset(275, 240)
+	notifHolder.Size = UDim2.fromOffset(275, 190)
 	notifHolder.Position = UDim2.new(1, -290, 0, 16)
 	notifHolder.BackgroundTransparency = 1
 	notifHolder.Parent = gui
 
 	local notifList = Instance.new("UIListLayout")
-	notifList.Padding = UDim.new(0, 7)
+	notifList.Padding = UDim.new(0, 6)
 	notifList.VerticalAlignment = Enum.VerticalAlignment.Top
 	notifList.HorizontalAlignment = Enum.HorizontalAlignment.Right
 	notifList.Parent = notifHolder
 
-	pushPopNotif = function(titleText: string, detailText: string)
-		if not Config.NotifEnabled then return end
-		local t = currentTheme()
+	local activeNotifCards: {Frame} = {}
+	local MAX_ACTIVE_NOTIFS = 3
 
+	local function pruneOldestNotif()
+		while #activeNotifCards >= MAX_ACTIVE_NOTIFS do
+			local oldest = table.remove(activeNotifCards, 1)
+			if oldest and oldest.Parent then
+				oldest:Destroy()
+			end
+		end
+	end
+
+	pushPopNotif = function(titleText: string, detailText: string, cooldownSec: number?)
+		if not Config.NotifEnabled then return end
+		local now = os.clock()
+		local cd = cooldownSec or 0.5
+		local prev = lastNotifByKey[titleText]
+		if prev and (now - prev) < cd then
+			return
+		end
+		lastNotifByKey[titleText] = now
+
+		pruneOldestNotif()
+
+		local t = currentTheme()
 		local card = Instance.new("Frame")
-		card.Size = UDim2.fromOffset(262, 52)
+		card.Size = UDim2.fromOffset(262, 50)
 		card.BackgroundColor3 = t.GlassBg
 		card.BackgroundTransparency = 0.2
 		card.BorderSizePixel = 0
 		card.Parent = notifHolder
 		createCorner(card, 11)
-		local nStroke = createBorderStroke(card, 1.8, Color3.new(1, 1, 1), 0.1)
-		attachTween360Gradient(nStroke, 3.0)
+		createBorderStroke(card, 1.6, t.Stroke, 0.15)
+		table.insert(activeNotifCards, card)
 
 		local popScale = Instance.new("UIScale")
-		popScale.Scale = 0.65
+		popScale.Scale = 0.72
 		popScale.Parent = card
 
 		local nTitle = Instance.new("TextLabel")
@@ -821,7 +821,7 @@ local function buildUI()
 		addTextStroke(nTitle, 1.35)
 
 		local nDetail = Instance.new("TextLabel")
-		nDetail.Size = UDim2.new(1, -14, 0, 22)
+		nDetail.Size = UDim2.new(1, -14, 0, 20)
 		nDetail.Position = UDim2.fromOffset(8, 24)
 		nDetail.BackgroundTransparency = 1
 		nDetail.TextXAlignment = Enum.TextXAlignment.Left
@@ -833,24 +833,25 @@ local function buildUI()
 		nDetail.Parent = card
 		addTextStroke(nDetail, 1.25)
 
-		local popIn = TweenService:Create(popScale, TweenInfo.new(0.16, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-			Scale = 1.06
+		local popIn = TweenService:Create(popScale, TweenInfo.new(0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+			Scale = 1.04
 		})
 		popIn:Play()
 		popIn.Completed:Once(function()
 			if popScale and popScale.Parent then
-				TweenService:Create(popScale, TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				TweenService:Create(popScale, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 					Scale = 1.0
 				}):Play()
 			end
 		end)
 
-		task.delay(2.4, function()
+		task.delay(2.0, function()
+			local idx = table.find(activeNotifCards, card)
+			if idx then
+				table.remove(activeNotifCards, idx)
+			end
 			if card and card.Parent then
-				TweenService:Create(popScale, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-					Scale = 0.7
-				}):Play()
-				local outTw = TweenService:Create(card, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+				local outTw = TweenService:Create(card, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
 					BackgroundTransparency = 1
 				})
 				outTw:Play()
@@ -990,7 +991,7 @@ local function buildUI()
 				Size = UDim2.fromOffset(LAND_W, LAND_H)
 			}):Play()
 			if pushPopNotif then
-				pushPopNotif("UI OPENED", "Panel kontrol terbuka")
+				pushPopNotif("UI OPENED", "Panel kontrol terbuka", 1.0)
 			end
 		else
 			local tw = TweenService:Create(mainFrame, TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {
@@ -1003,7 +1004,7 @@ local function buildUI()
 				end
 			end)
 			if pushPopNotif then
-				pushPopNotif("UI MINIMIZED", "Klik icon untuk membuka lagi")
+				pushPopNotif("UI MINIMIZED", "Klik icon untuk membuka lagi", 1.0)
 			end
 		end
 	end
@@ -1154,7 +1155,7 @@ local function buildUI()
 				players = "PLAYERS",
 				themes = "THEMES / COLOR",
 			}
-			pushPopNotif("TAB AKTIF", "Membuka tab " .. (labelMap[activeKey] or activeKey))
+			pushPopNotif("TAB AKTIF", "Membuka tab " .. (labelMap[activeKey] or activeKey), 1.0)
 		end
 	end
 
@@ -1214,7 +1215,7 @@ local function buildUI()
 				btn.BackgroundTransparency = sel and 0 or 0.35
 			end
 			if pushPopNotif then
-				pushPopNotif("MODE DIAKTIFKAN", "Mode gerak berubah ke " .. m)
+				pushPopNotif("MODE DIAKTIFKAN", "Mode gerak berubah ke " .. m, 1.0)
 			end
 		end)
 	end
@@ -1326,12 +1327,12 @@ local function buildUI()
 		Config.AutoDeleteRope = not Config.AutoDeleteRope
 		ropeBtn.Text = Config.AutoDeleteRope and "AUTO DELETE ROPE: ON" or "AUTO DELETE ROPE: OFF"
 		if Config.AutoDeleteRope then
-			local _, delNow = scanAndAutoDeleteMapRopes(false)
+			local delNow = cleanMapRopesOnce(false)
 			if pushPopNotif then
-				pushPopNotif("AUTO DELETE ROPE ON", string.format("Hapus semua rope (%d terhapus)", delNow))
+				pushPopNotif("AUTO DELETE ROPE ON", string.format("Aktif (%d rope dihapus)", delNow), 1.2)
 			end
 		elseif pushPopNotif then
-			pushPopNotif("AUTO DELETE ROPE OFF", "Auto-delete rope dimatikan")
+			pushPopNotif("AUTO DELETE ROPE OFF", "Auto-delete rope dimatikan", 1.2)
 		end
 	end)
 
@@ -1357,11 +1358,12 @@ local function buildUI()
 		end
 		setupAnchor()
 		local added = scanNearbyParts(false)
-		local detRope, delRope = scanAndAutoDeleteMapRopes(false)
+		local delRope = cleanMapRopesOnce(false)
 		if pushPopNotif then
 			pushPopNotif(
 				"SCAN SELESAI",
-				string.format("+%d part | Rope map: %d (Hapus: %d)", added, detRope, delRope)
+				string.format("+%d part | Rope dihapus: %d", added, delRope),
+				1.2
 			)
 		end
 	end)
@@ -1383,7 +1385,7 @@ local function buildUI()
 		Config.TargetPlayer = nil
 		resetCameraView()
 		if pushPopNotif then
-			pushPopNotif("PUSAT AKTIF", "Pusat diarahkan ke avatar sendiri")
+			pushPopNotif("PUSAT AKTIF", "Pusat diarahkan ke avatar sendiri", 1.2)
 		end
 	end)
 
@@ -1393,7 +1395,7 @@ local function buildUI()
 	statusCard.BackgroundColor3 = th.GlassBg
 	statusCard.BackgroundTransparency = 0.5
 	statusCard.TextWrapped = true
-	statusCard.Text = "Auto-Detect: 0 Part | Rope Map: 0\nRope Terhapus: 0 | Target: Self\nBy anjaszrelaxz and Bob"
+	statusCard.Text = "Auto-Detect: 0 Part | Rope Hapus: 0\nMode: Orbit | Target: Self\nBy anjaszrelaxz and Bob"
 	statusCard.TextColor3 = Config.Text
 	statusCard.TextSize = 10
 	statusCard.Font = Enum.Font.GothamBold
@@ -1419,17 +1421,18 @@ local function buildUI()
 		if Config.Enabled then
 			setupAnchor()
 			local added = scanNearbyParts(false)
-			local _, delRope = scanAndAutoDeleteMapRopes(false)
+			local delRope = cleanMapRopesOnce(false)
 			if pushPopNotif then
 				pushPopNotif(
 					"SYSTEM ON",
-					string.format("%d part aktif | %d rope terhapus", countTracked() + added, delRope)
+					string.format("%d part aktif | %d rope terhapus", countTracked() + added, delRope),
+					1.2
 				)
 			end
 		else
 			clearAllRigs()
 			if pushPopNotif then
-				pushPopNotif("SYSTEM OFF", "Semua part dilepas")
+				pushPopNotif("SYSTEM OFF", "Semua part dilepas", 1.2)
 			end
 		end
 	end)
@@ -1451,7 +1454,7 @@ local function buildUI()
 			btn.BackgroundTransparency = sel and 0 or 0.35
 		end
 		if pushPopNotif then
-			pushPopNotif("RESET DONE", "Pengaturan & part di-reset")
+			pushPopNotif("RESET DONE", "Pengaturan & part di-reset", 1.2)
 		end
 	end)
 
@@ -1521,7 +1524,7 @@ local function buildUI()
 		playClickSound()
 		soundToggleBtn.Text = Config.SoundEnabled and "CLICK SOUND: ON" or "CLICK SOUND: OFF"
 		if pushPopNotif then
-			pushPopNotif("CLICK SOUND", Config.SoundEnabled and "Suara klik diaktifkan" or "Suara klik dimatikan")
+			pushPopNotif("CLICK SOUND", Config.SoundEnabled and "Suara klik diaktifkan" or "Suara klik dimatikan", 1.0)
 		end
 	end)
 
@@ -1631,7 +1634,7 @@ local function buildUI()
 		spinToggleBtn.Text = Config.GradientSpin and "GRADIENT TWEEN 360 DERAJAT: ON" or "GRADIENT TWEEN 360 DERAJAT: OFF"
 		spinToggleBtn.BackgroundColor3 = Config.GradientSpin and currentTheme().TabActive or currentTheme().TabIdle
 		if pushPopNotif then
-			pushPopNotif("GRADIENT 360", Config.GradientSpin and "Putaran 360 derajat ON" or "Putaran 360 derajat OFF")
+			pushPopNotif("GRADIENT 360", Config.GradientSpin and "Putaran 360 derajat ON" or "Putaran 360 derajat OFF", 1.0)
 		end
 	end)
 
@@ -1693,7 +1696,7 @@ local function buildUI()
 				refreshAllThemeUI()
 			end
 			if pushPopNotif then
-				pushPopNotif("THEME DIAKTIFKAN", "Color BG tab & UI berubah ke " .. preset.Name)
+				pushPopNotif("THEME DIAKTIFKAN", "Color BG tab & UI berubah ke " .. preset.Name, 1.0)
 			end
 		end)
 	end
@@ -1724,7 +1727,7 @@ local function buildUI()
 		Config.TargetPlayer = nil
 		resetCameraView()
 		if pushPopNotif then
-			pushPopNotif("RESET VIEW", "Kamera balik ke avatar sendiri")
+			pushPopNotif("RESET VIEW", "Kamera balik ke avatar sendiri", 1.2)
 		end
 	end)
 
@@ -1855,16 +1858,21 @@ local function buildUI()
 	table.insert(activeConnections, Players.PlayerAdded:Connect(refreshPlayersUI))
 	table.insert(activeConnections, Players.PlayerRemoving:Connect(refreshPlayersUI))
 
-	table.insert(activeConnections, RunService.Heartbeat:Connect(function()
-		if statusCard and statusCard.Parent then
-			local targetLabel = Config.TargetPlayer and ("@" .. Config.TargetPlayer.Name) or "Self"
-			statusCard.Text = string.format(
-				"Auto-Detect: %d Part | Rope Map: %d\nRope Terhapus: %d | Target: %s\nBy anjaszrelaxz and Bob",
-				countTracked(),
-				mapRopeDetectedCount,
-				totalRopeDeleted,
-				targetLabel
-			)
+	local statusAccum = 0
+	table.insert(activeConnections, RunService.Heartbeat:Connect(function(dt: number)
+		statusAccum += math.min(dt, 0.05)
+		if statusAccum >= 0.35 then
+			statusAccum = 0
+			if statusCard and statusCard.Parent then
+				local targetLabel = Config.TargetPlayer and ("@" .. Config.TargetPlayer.Name) or "Self"
+				statusCard.Text = string.format(
+					"Auto-Detect: %d Part | Rope Hapus: %d\nMode: %s | Target: %s\nBy anjaszrelaxz and Bob",
+					countTracked(),
+					totalRopeDeleted,
+					Config.Mode,
+					targetLabel
+				)
+			end
 		end
 	end))
 
@@ -1874,7 +1882,7 @@ end
 buildUI()
 
 --// =========================================================================
---// RENDERSTEPPED ATTACHMENT1 & HEARTBEAT LOOP (7 MODES + ALL ROPE AUTO-SCAN)
+--// RENDERSTEPPED ATTACHMENT1 & HEARTBEAT LOOP (SMOOTH 7 MODES)
 --// =========================================================================
 RunService.RenderStepped:Connect(function(dt: number)
 	local safeDt = math.min(dt, 0.05)
@@ -1897,7 +1905,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 	local baseRoot = getRoot(Config.TargetPlayer) or humanoidRootPart or getRoot(LocalPlayer)
 	if not baseRoot then return end
 
-	orbitAngle = (orbitAngle + math.rad(Config.Speed) * (safeDt * 10)) % (math.pi * 2)
+	orbitAngle = (orbitAngle + math.rad(Config.Speed * 16) * safeDt) % (math.pi * 2)
 	local r = math.max(1, Config.Radius)
 	local basePos = baseRoot.Position
 
@@ -1908,19 +1916,19 @@ RunService.RenderStepped:Connect(function(dt: number)
 		targetPos = basePos + Vector3.new(math.cos(orbitAngle) * r, math.sin(orbitAngle * 2) * 2.5, math.sin(orbitAngle) * r)
 	elseif Config.Mode == "Vortex" then
 		local vRadius = r * 0.75
-		local vHeight = ((elapsedTime * math.clamp(Config.Speed, 1, 80) * 0.25) % 12) - 2
+		local vHeight = ((elapsedTime * math.clamp(Config.Speed, 1, 80) * 0.35) % 12) - 2
 		targetPos = basePos + Vector3.new(math.cos(orbitAngle * 1.3) * vRadius, vHeight, math.sin(orbitAngle * 1.3) * vRadius)
 	elseif Config.Mode == "Wave" then
-		local waveY = math.sin(elapsedTime * math.clamp(Config.Speed, 1, 60) * 0.3) * (r * 0.35)
+		local waveY = math.sin(elapsedTime * math.clamp(Config.Speed, 1, 60) * 0.4) * (r * 0.35)
 		targetPos = basePos + Vector3.new(math.cos(orbitAngle) * r, waveY, math.sin(orbitAngle) * r)
 	elseif Config.Mode == "Spiral" then
-		local spRadius = r * (0.35 + 0.65 * (0.5 + 0.5 * math.sin(elapsedTime * 1.6)))
-		targetPos = basePos + Vector3.new(math.cos(orbitAngle * 1.5) * spRadius, math.cos(orbitAngle) * 2, math.sin(orbitAngle * 1.5) * spRadius)
+		local spRadius = r * (0.35 + 0.65 * (0.5 + 0.5 * math.sin(elapsedTime * 1.8)))
+		targetPos = basePos + Vector3.new(math.cos(orbitAngle * 1.5) * spRadius, math.cos(orbitAngle * 2) * 2, math.sin(orbitAngle * 1.5) * spRadius)
 	elseif Config.Mode == "Helix" then
-		local hY = math.sin(elapsedTime * math.clamp(Config.Speed, 1, 60) * 0.22) * 6
+		local hY = math.sin(elapsedTime * math.clamp(Config.Speed, 1, 60) * 0.3) * 6
 		targetPos = basePos + Vector3.new(math.cos(orbitAngle) * r, hY, -math.sin(orbitAngle) * r)
 	else -- Pulse
-		local pulseR = r * (0.4 + 0.6 * math.abs(math.sin(elapsedTime * math.clamp(Config.Speed, 1, 60) * 0.15)))
+		local pulseR = r * (0.4 + 0.6 * math.abs(math.sin(elapsedTime * math.clamp(Config.Speed, 1, 60) * 0.2)))
 		targetPos = basePos + Vector3.new(math.cos(orbitAngle) * pulseR, 1, math.sin(orbitAngle) * pulseR)
 	end
 
@@ -1932,16 +1940,10 @@ end)
 RunService.Heartbeat:Connect(function(dt: number)
 	local safeDt = math.min(dt, 0.05)
 	scanAccum += safeDt
-	ropeScanAccum += safeDt
-
-	if ropeScanAccum >= 1.2 then
-		ropeScanAccum = 0
-		scanAndAutoDeleteMapRopes(true)
-	end
 
 	if not Config.Enabled then return end
 
-	if scanAccum >= 0.35 then
+	if scanAccum >= 0.75 then
 		scanAccum = 0
 		scanNearbyParts(true)
 	end
