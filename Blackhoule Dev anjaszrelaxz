@@ -1,546 +1,2223 @@
--- Project By 👑 MasterRLX 👑 & Advanced Blackhole V3 Engine
--- Full Features: Auto-Detect Unanchored Parts, Counter, Player Targeting, Tabs, Glassmorphism, FPS/Ping, Rainbow Border.
+-- ====================================================================
+-- RLX HUB - UPDATED PATCH (ANTI UICORNER DUP, RESPAWN EMITTER, LOOP & RESET POS)
+-- Developed by AnjaszRelaxz
+-- ====================================================================
 
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local Stats = game:GetService("Stats")
-local LocalPlayer = Players.LocalPlayer
-local Workspace = game:GetService("Workspace")
-
-local angle = 1
-local radius = 10
-local angleSpeed = 2
-local orbitHeight = 0
-local rotateActive = true
-local blackHoleActive = false
-local selectedTargetPart = nil
-local followTarget = false
-local lockTarget = false
-
-local function setupPlayer()
-    local character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-    local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
-
-    local Folder = Workspace:FindFirstChild("BlackholeFolder") or Instance.new("Folder", Workspace)
-    Folder.Name = "BlackholeFolder"
-
-    local Part = Folder:FindFirstChild("CenterPart") or Instance.new("Part", Folder)
-    Part.Name = "CenterPart"
-    Part.Anchored = true
-    Part.CanCollide = false
-    Part.Transparency = 1
-
-    local Attachment1 = Part:FindFirstChild("Attachment") or Instance.new("Attachment", Part)
-
-    return humanoidRootPart, Attachment1
+local function safeRun(name, fn)
+	local ok, err = pcall(fn)
+	if not ok then
+		warn("[RLX HUB - " .. tostring(name) .. "]: " .. tostring(err))
+	end
+	return ok
 end
 
-local humanoidRootPart, Attachment1 = setupPlayer()
+local P = game:GetService("Players")
+local U = game:GetService("UserInputService")
+local R = game:GetService("RunService")
+local S = game:GetService("Stats")
+local Ltg = game:GetService("Lighting")
+local TS = game:GetService("TweenService")
+local TS_Svc = game:GetService("TeleportService")
+local VU = game:GetService("VirtualUser")
+local CP = game:GetService("ContentProvider")
 
--- Network Handler
-if not getgenv().Network then
-    getgenv().Network = {
-        BaseParts = {},
-        Velocity = Vector3.new(14.46, 14.46, 14.46)
-    }
-
-    Network.RetainPart = function(part)
-        if typeof(part) == "Instance" and part:IsA("BasePart") and part:IsDescendantOf(Workspace) then
-            if not table.find(Network.BaseParts, part) then
-                table.insert(Network.BaseParts, part)
-                pcall(function()
-                    part.CustomPhysicalProperties = PhysicalProperties.new(0, 0, 0, 0, 0)
-                end)
-                part.CanCollide = false
-            end
-        end
-    end
-
-    RunService.Heartbeat:Connect(function()
-        pcall(function()
-            sethiddenproperty(LocalPlayer, "SimulationRadius", math.huge)
-        end)
-        for _, part in pairs(Network.BaseParts) do
-            if part and part:IsDescendantOf(Workspace) and not part.Anchored then
-                part.Velocity = Network.Velocity
-            end
-        end
-    end)
+local L = P.LocalPlayer
+if not L then
+	P:GetPropertyChangedSignal("LocalPlayer"):Wait()
+	L = P.LocalPlayer
 end
 
--- Core Blackhole ForcePart Engine
-local function ForcePart(v)
-    if not blackHoleActive then return end
-
-    if v:IsA("BasePart") and not v.Anchored then
-        if v.Name == "HumanoidRootPart" or v.Name == "Head" or v.Name == "Handle" then return end
-        if v:IsDescendantOf(LocalPlayer.Character) then return end
-
-        local model = v:FindFirstAncestorOfClass("Model")
-        if model then
-            if model:FindFirstChildOfClass("Humanoid") then
-                return -- Ignore other players' characters / NPCs
-            end
-        end
-
-        for _, x in ipairs(v:GetChildren()) do
-            if x:IsA("BodyMover") or x:IsA("BodyVelocity") or x:IsA("BodyPosition") or x:IsA("BodyGyro") or x:IsA("RocketPropulsion") or x:IsA("AlignPosition") or x:IsA("Torque") then
-                x:Destroy()
-            end
-        end
-
-        v.CanCollide = false
-        if getgenv().Network and getgenv().Network.RetainPart then
-            getgenv().Network.RetainPart(v)
-        end
-
-        if not v:FindFirstChild("BlackholeTorque") then
-            local Torque = Instance.new("Torque", v)
-            Torque.Name = "BlackholeTorque"
-            Torque.Torque = Vector3.new(1e6, 1e6, 1e6)
-
-            local Attachment2 = Instance.new("Attachment", v)
-            Attachment2.Name = "BlackholeAtt"
-            Torque.Attachment0 = Attachment2
-
-            local AlignPosition = Instance.new("AlignPosition", v)
-            AlignPosition.Name = "BlackholeAlign"
-            AlignPosition.MaxForce = math.huge
-            AlignPosition.MaxVelocity = math.huge
-            AlignPosition.Responsiveness = 500
-            AlignPosition.Attachment0 = Attachment2
-            AlignPosition.Attachment1 = Attachment1
-        end
-    end
+local pG = L:WaitForChild("PlayerGui", 10) or L:FindFirstChildOfClass("PlayerGui")
+if not pG then
+	warn("[RLX HUB]: PlayerGui tidak ditemukan")
+	return
 end
 
-local function toggleBlackHole()
-    blackHoleActive = not blackHoleActive
-    if blackHoleActive then
-        for _, v in ipairs(Workspace:GetDescendants()) do
-            ForcePart(v)
-        end
-
-        Workspace.DescendantAdded:Connect(function(v)
-            if blackHoleActive then
-                ForcePart(v)
-            end
-        end)
-
-        spawn(function()
-            while blackHoleActive and RunService.RenderStepped:Wait() do
-                if rotateActive then
-                    angle = angle + math.rad(angleSpeed)
-                end
-                local offsetX = math.cos(angle) * radius
-                local offsetZ = math.sin(angle) * radius
-
-                local targetRef = humanoidRootPart
-                if selectedTargetPart and selectedTargetPart.Parent and selectedTargetPart.Parent:FindFirstChild("Humanoid") then
-                    targetRef = selectedTargetPart
-                    if followTarget and humanoidRootPart and humanoidRootPart.Parent then
-                        humanoidRootPart.CFrame = CFrame.new(selectedTargetPart.Position + Vector3.new(0, 5, 0))
-                    end
-                end
-
-                if Attachment1 and Attachment1.Parent then
-                    Attachment1.WorldCFrame = targetRef.CFrame * CFrame.new(offsetX, orbitHeight, offsetZ)
-                end
-            end
-        end)
-    else
-        if Attachment1 then
-            Attachment1.WorldCFrame = CFrame.new(0, -10000, 0)
-        end
-        for _, part in ipairs(Workspace:GetDescendants()) do
-            if part:IsA("BasePart") then
-                if part:FindFirstChild("BlackholeAlign") then part.BlackholeAlign:Destroy() end
-                if part:FindFirstChild("BlackholeTorque") then part.BlackholeTorque:Destroy() end
-                if part:FindFirstChild("BlackholeAtt") then part.BlackholeAtt:Destroy() end
-            end
-        end
-        table.clear(getgenv().Network.BaseParts)
-    end
+local function getCam()
+	return workspace.CurrentCamera
 end
 
-LocalPlayer.CharacterAdded:Connect(function()
-    humanoidRootPart, Attachment1 = setupPlayer()
-    if blackHoleActive then
-        blackHoleActive = false
-        toggleBlackHole()
-    end
-end)
-
--- UI V3 GLASSMORPHISM & ADVANCED TABS
-local ScreenGui = Instance.new("ScreenGui", LocalPlayer:WaitForChild("PlayerGui"))
-ScreenGui.Name = "MasterRLX_BlackholeV3"
-ScreenGui.ResetOnSpawn = false
-
-local MainFrame = Instance.new("Frame", ScreenGui)
-MainFrame.Size = UDim2.new(0, 440, 0, 520)
-MainFrame.Position = UDim2.new(0.05, 0, 0.15, 0)
-MainFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
-MainFrame.BackgroundTransparency = 0.2
-MainFrame.Active = true
-MainFrame.Draggable = true
-Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 18)
-
--- Rainbow Border Effect
-local RainbowStroke = Instance.new("UIStroke", MainFrame)
-RainbowStroke.Thickness = 2
-spawn(function()
-    local h = 0
-    while task.wait(0.05) do
-        h = (h + 0.01) % 1
-        RainbowStroke.Color = Color3.fromHSV(h, 0.8, 1)
-    end
-end)
-
--- Top Bar (Minimize, Close, Title)
-local TopBar = Instance.new("Frame", MainFrame)
-TopBar.Size = UDim2.new(1, 0, 0, 45)
-TopBar.BackgroundTransparency = 1
-
-local Title = Instance.new("TextLabel", TopBar)
-Title.Size = UDim2.new(0.6, 0, 1, 0)
-Title.Position = UDim2.new(0.03, 0, 0, 0)
-Title.Text = "✨ MasterRLX Blackhole V3"
-Title.TextColor3 = Color3.fromRGB(255, 255, 255)
-Title.TextSize = 15
-Title.Font = Enum.Font.GothamBold
-Title.TextXAlignment = Enum.TextXAlignment.Left
-Title.BackgroundTransparency = 1
-
--- FPS & Ping Display
-local StatsLabel = Instance.new("TextLabel", TopBar)
-StatsLabel.Size = UDim2.new(0.3, 0, 1, 0)
-StatsLabel.Position = UDim2.new(0.45, 0, 0, 0)
-StatsLabel.Text = "FPS: 60 | Ping: 0ms"
-StatsLabel.TextColor3 = Color3.fromRGB(180, 255, 180)
-StatsLabel.TextSize = 10
-StatsLabel.Font = Enum.Font.Gotham
-StatsLabel.TextXAlignment = Enum.TextXAlignment.Right
-StatsLabel.BackgroundTransparency = 1
-
-spawn(function()
-    while task.wait(1) do
-        pcall(function()
-            local fps = math.floor(1 / RunService.RenderStepped:Wait())
-            local ping = math.floor(LocalPlayer:GetNetworkPing() * 1000)
-            StatsLabel.Text = "FPS: " .. fps .. " | Ping: " .. ping .. "ms"
-        end)
-    end
-end)
-
--- Close & Minimize Buttons
-local CloseBtn = Instance.new("TextButton", TopBar)
-CloseBtn.Size = UDim2.new(0, 25, 0, 25)
-CloseBtn.Position = UDim2.new(0.92, 0, 0.2, 0)
-CloseBtn.Text = "✕"
-CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-CloseBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
-CloseBtn.TextSize = 12
-Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(1, 0)
-
-local MinimizeBtn = Instance.new("TextButton", TopBar)
-MinimizeBtn.Size = UDim2.new(0, 25, 0, 25)
-MinimizeBtn.Position = UDim2.new(0.83, 0, 0.2, 0)
-MinimizeBtn.Text = "-"
-MinimizeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-MinimizeBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 80)
-MinimizeBtn.TextSize = 14
-Instance.new("UICorner", MinimizeBtn).CornerRadius = UDim.new(1, 0)
-
--- Tab Menu System
-local TabBar = Instance.new("Frame", MainFrame)
-TabBar.Size = UDim2.new(0.94, 0, 0, 35)
-TabBar.Position = UDim2.new(0.03, 0, 0.1, 0)
-TabBar.BackgroundTransparency = 1
-
-local function createTabBtn(name, posX)
-    local btn = Instance.new("TextButton", TabBar)
-    btn.Size = UDim2.new(0.23, 0, 1, 0)
-    btn.Position = UDim2.new(posX, 0, 0, 0)
-    btn.Text = name
-    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    btn.TextSize = 12
-    btn.Font = Enum.Font.GothamMedium
-    btn.BackgroundColor3 = Color3.fromRGB(35, 35, 48)
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
-    return btn
+local function getOrCreateCorner(instanceObj, radius)
+	local corner = instanceObj:FindFirstChildOfClass("UICorner")
+	if not corner then
+		corner = Instance.new("UICorner")
+		corner.Parent = instanceObj
+	end
+	corner.CornerRadius = radius or UDim.new(0, 8)
+	return corner
 end
 
-local TabHomeBtn = createTabBtn("Home", 0)
-local TabPlayersBtn = createTabBtn("Players", 0.25)
-local TabSettingsBtn = createTabBtn("Settings", 0.5)
-local TabAboutBtn = createTabBtn("About", 0.75)
-
--- Container Pages
-local Container = Instance.new("Frame", MainFrame)
-Container.Size = UDim2.new(0.94, 0, 0.72, 0)
-Container.Position = UDim2.new(0.03, 0, 0.18, 0)
-Container.BackgroundTransparency = 1
-
-local function createPage()
-    local p = Instance.new("ScrollingFrame", Container)
-    p.Size = UDim2.new(1, 0, 1, 0)
-    p.BackgroundTransparency = 1
-    p.Visible = false
-    p.CanvasSize = UDim2.new(0, 0, 1.5, 0)
-    p.ScrollBarThickness = 4
-    local layout = Instance.new("UIListLayout", p)
-    layout.SortOrder = Enum.SortOrder.LayoutOrder
-    layout.Padding = UDim.new(0, 10)
-    return p
+local oldGui = pG:FindFirstChild("RLX_ANJASZ")
+if oldGui then
+	pcall(function() oldGui:Destroy() end)
 end
 
-local HomePanel = createPage(); HomePanel.Visible = true
-local PlayersPanel = createPage()
-local SettingsPanel = createPage()
-local AboutPanel = createPage()
+-- ====================================================================
+-- KONFIGURASI TEMA & ASSET
+-- ====================================================================
+local currentThemeColor = Color3.fromRGB(0, 230, 118)
+local currentAccentGreen = Color3.fromRGB(0, 230, 118)
+local currentTabActiveBg = Color3.fromRGB(16, 78, 48)
+local currentButtonHoverBg = Color3.fromRGB(18, 62, 40)
 
--- Switch Tab Logic
-TabHomeBtn.MouseButton1Click:Connect(function() HomePanel.Visible = true; PlayersPanel.Visible = false; SettingsPanel.Visible = false; AboutPanel.Visible = false end)
-TabPlayersBtn.MouseButton1Click:Connect(function() HomePanel.Visible = false; PlayersPanel.Visible = true; SettingsPanel.Visible = false; AboutPanel.Visible = false end)
-TabSettingsBtn.MouseButton1Click:Connect(function() HomePanel.Visible = false; PlayersPanel.Visible = false; SettingsPanel.Visible = true; AboutPanel.Visible = false end)
-TabAboutBtn.MouseButton1Click:Connect(function() HomePanel.Visible = false; PlayersPanel.Visible = false; SettingsPanel.Visible = false; AboutPanel.Visible = true end)
+local frameTransparencyPct = 20
+local bgImageTransparencyPct = 15
+local defaultFrameTransparency = frameTransparencyPct / 100
 
--- HOME PANEL (Status, Counter, Main Toggle)
-local CounterLabel = Instance.new("TextLabel", HomePanel)
-CounterLabel.Size = UDim2.new(1, 0, 0, 40)
-CounterLabel.Text = "📊 Detected Parts: 0"
-CounterLabel.TextColor3 = Color3.fromRGB(0, 255, 128)
-CounterLabel.TextSize = 14
-CounterLabel.Font = Enum.Font.GothamBold
-CounterLabel.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
-Instance.new("UICorner", CounterLabel).CornerRadius = UDim.new(0, 10)
+local TAB_IMAGE_ASSET = "rbxassetid://78961022149265"
+local LEAF_PARTICLE_ASSET = "rbxassetid://5057182105"
+local LOVE_PARTICLE_ASSET = "rbxassetid://86448734575922"
+local useTabImageBg = true
 
-spawn(function()
-    while task.wait(0.5) do
-        pcall(function()
-            local count = 0
-            for _, v in ipairs(Workspace:GetDescendants()) do
-                if v:IsA("BasePart") and not v.Anchored then count = count + 1 end
-            end
-            CounterLabel.Text = "📊 Detected Unanchored Parts: " .. tostring(count)
-        end)
-    end
-end)
+local USER_BG_PRESETS = {
+	{ name = "Live BG 1 • 114557874881878", id = "rbxassetid://114557874881878" },
+	{ name = "Live BG 2 • 71023565021240", id = "rbxassetid://71023565021240" },
+	{ name = "Live BG 3 • 112496571025380", id = "rbxassetid://112496571025380" },
+}
 
-local MainToggle = Instance.new("TextButton", HomePanel)
-MainToggle.Size = UDim2.new(1, 0, 0, 50)
-MainToggle.Text = "🌀 Toggle Blackhole: OFF"
-MainToggle.TextColor3 = Color3.fromRGB(255, 255, 255)
-MainToggle.TextSize = 14
-MainToggle.Font = Enum.Font.GothamBold
-MainToggle.BackgroundColor3 = Color3.fromRGB(75, 0, 130)
-Instance.new("UICorner", MainToggle).CornerRadius = UDim.new(0, 10)
+local currentBgImage = USER_BG_PRESETS[1].id
+local currentParticleTextureId = ""
+local activeParticleStyle = "SnowOnly"
+local isHubOpen = false
+local uiFallEnabled = true
+local uiFallMode = "Snow"
+local lightningFlashEnabled = false
+local activeTabName = "Home"
 
-MainToggle.MouseButton1Click:Connect(function()
-    toggleBlackHole()
-    if blackHoleActive then
-        MainToggle.Text = "🌀 Toggle Blackhole: ACTIVE"
-        MainToggle.BackgroundColor3 = Color3.fromRGB(46, 139, 87)
-    else
-        MainToggle.Text = "🌀 Toggle Blackhole: OFF"
-        MainToggle.BackgroundColor3 = Color3.fromRGB(75, 0, 130)
-    end
-end)
-
--- PLAYERS PANEL (Search, List, Target Actions)
-local SearchBox = Instance.new("TextBox", PlayersPanel)
-SearchBox.Size = UDim2.new(1, 0, 0, 35)
-SearchBox.PlaceholderText = "🔍 Search Username / Display Name..."
-SearchBox.Text = ""
-SearchBox.TextColor3 = Color3.fromRGB(255, 255, 255)
-SearchBox.PlaceholderColor3 = Color3.fromRGB(150, 150, 150)
-SearchBox.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
-SearchBox.TextSize = 12
-Instance.new("UICorner", SearchBox).CornerRadius = UDim.new(0, 8)
-
-local PlayerListContainer = Instance.new("ScrollingFrame", PlayersPanel)
-PlayerListContainer.Size = UDim2.new(1, 0, 0, 180)
-PlayerListContainer.BackgroundTransparency = 1
-PlayerListContainer.CanvasSize = UDim2.new(0, 0, 0, 0)
-local pLayout = Instance.new("UIListLayout", PlayerListContainer)
-pLayout.Padding = UDim.new(0, 5)
-
-local function refreshPlayers(filter)
-    for _, c in ipairs(PlayerListContainer:GetChildren()) do
-        if c:IsA("TextButton") then c:Destroy() end
-    end
-
-    for _, p in ipairs(Players:GetPlayers()) do
-        if not filter or filter == "" or p.Name:lower():find(filter:lower()) or p.DisplayName:lower():find(filter:lower()) then
-            local btn = Instance.new("TextButton", PlayerListContainer)
-            btn.Size = UDim2.new(1, 0, 0, 40)
-            btn.BackgroundColor3 = Color3.fromRGB(35, 35, 48)
-            btn.Text = "      " .. p.DisplayName .. " (@" .. p.Name .. ")"
-            btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-            btn.TextSize = 12
-            btn.Font = Enum.Font.GothamMedium
-            btn.TextXAlignment = Enum.TextXAlignment.Left
-            Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
-
-            local success, thumb = pcall(function()
-                return Players:GetUserThumbnailAsync(p.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size42x42)
-            end)
-            if success then
-                local icon = Instance.new("ImageLabel", btn)
-                icon.Size = UDim2.new(0, 30, 0, 30)
-                icon.Position = UDim2.new(0, 5, 0.5, -15)
-                icon.Image = thumb
-                icon.BackgroundTransparency = 1
-                Instance.new("UICorner", icon).CornerRadius = UDim.new(1, 0)
-            end
-
-            btn.MouseButton1Click:Connect(function()
-                if p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
-                    selectedTargetPart = p.Character.HumanoidRootPart
-                    SearchBox.Text = p.Name
-                end
-            end)
-        end
-    end
-    PlayerListContainer.CanvasSize = UDim2.new(0, 0, 0, pLayout.AbsoluteContentSize.Y)
+local function toRgbStr(col)
+	local r = math.clamp(math.floor(col.R * 255 + 0.5), 0, 255)
+	local g = math.clamp(math.floor(col.G * 255 + 0.5), 0, 255)
+	local b = math.clamp(math.floor(col.B * 255 + 0.5), 0, 255)
+	return string.format("%d,%d,%d", r, g, b)
 end
 
-SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
-    refreshPlayers(SearchBox.Text)
-end)
-refreshPlayers()
-
--- Target Action Buttons (Follow, Stop, Lock)
-local ActionFrame = Instance.new("Frame", PlayersPanel)
-ActionFrame.Size = UDim2.new(1, 0, 0, 90)
-ActionFrame.BackgroundTransparency = 1
-
-local FollowBtn = Instance.new("TextButton", ActionFrame)
-FollowBtn.Size = UDim2.new(0.48, 0, 0, 38)
-FollowBtn.Text = "🎯 Auto Follow Target: OFF"
-FollowBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-FollowBtn.TextSize = 11
-FollowBtn.Font = Enum.Font.GothamBold
-FollowBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 70)
-Instance.new("UICorner", FollowBtn).CornerRadius = UDim.new(0, 8)
-
-FollowBtn.MouseButton1Click:Connect(function()
-    followTarget = not followTarget
-    if followTarget then
-        FollowBtn.Text = "🎯 Auto Follow Target: ON"
-        FollowBtn.BackgroundColor3 = Color3.fromRGB(46, 139, 87)
-    else
-        FollowBtn.Text = "🎯 Auto Follow Target: OFF"
-        FollowBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 70)
-    end
-end)
-
-local ResetTargetBtn = Instance.new("TextButton", ActionFrame)
-ResetTargetBtn.Size = UDim2.new(0.48, 0, 0, 38)
-ResetTargetBtn.Position = UDim2.new(0.52, 0, 0, 0)
-ResetTargetBtn.Text = "🛑 Stop / Reset Target"
-ResetTargetBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-ResetTargetBtn.TextSize = 11
-ResetTargetBtn.Font = Enum.Font.GothamBold
-ResetTargetBtn.BackgroundColor3 = Color3.fromRGB(180, 50, 50)
-Instance.new("UICorner", ResetTargetBtn).CornerRadius = UDim.new(0, 8)
-
-ResetTargetBtn.MouseButton1Click:Connect(function()
-    selectedTargetPart = nil
-    followTarget = false
-    SearchBox.Text = ""
-    FollowBtn.Text = "🎯 Auto Follow Target: OFF"
-    FollowBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 70)
-end)
-
--- SETTINGS PANEL (Sliders: Radius, Speed, Height, Rotate Toggle)
-local function createSlider(name, min, max, default, callback)
-    local f = Instance.new("Frame", SettingsPanel)
-    f.Size = UDim2.new(1, 0, 0, 50)
-    f.BackgroundTransparency = 1
-
-    local lbl = Instance.new("TextLabel", f)
-    lbl.Size = UDim2.new(1, 0, 0, 20)
-    lbl.Text = name .. ": " .. default
-    lbl.TextColor3 = Color3.fromRGB(220, 220, 220)
-    lbl.TextSize = 12
-    lbl.Font = Enum.Font.GothamMedium
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.BackgroundTransparency = 1
-
-    local box = Instance.new("TextBox", f)
-    box.Size = UDim2.new(1, 0, 0, 26)
-    box.Position = UDim2.new(0, 0, 0.45, 0)
-    box.Text = tostring(default)
-    box.TextColor3 = Color3.fromRGB(255, 255, 255)
-    box.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
-    box.TextSize = 12
-    box.Font = Enum.Font.Gotham
-    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
-
-    box.FocusLost:Connect(function()
-        local v = tonumber(box.Text)
-        if v then
-            v = math.clamp(v, min, max)
-            box.Text = tostring(v)
-            lbl.Text = name .. ": " .. v
-            callback(v)
-        else
-            box.Text = tostring(default)
-        end
-    end)
+local function normalizeAssetId(raw)
+	if type(raw) ~= "string" then return "" end
+	local trimmed = string.match(raw, "^%s*(.-)%s*$") or ""
+	if trimmed == "" then return "" end
+	if string.sub(trimmed, 1, 13) == "rbxassetid://" then
+		local digits = string.match(string.sub(trimmed, 14), "%d+")
+		return digits and ("rbxassetid://" .. digits) or ""
+	end
+	local digits = string.match(trimmed, "%d+")
+	return digits and ("rbxassetid://" .. digits) or ""
 end
 
-createSlider("Radius Blackhole", 1, 1000, 10, function(v) radius = v end)
-createSlider("Rotation Speed", 1, 500, 2, function(v) angleSpeed = v end)
-createSlider("Orbit Height", -50, 50, 0, function(v) orbitHeight = v end)
+local function formatTimeMMSS(sec)
+	if type(sec) ~= "number" or sec ~= sec or sec < 0 then
+		return "00:00"
+	end
+	local total = math.floor(sec)
+	local m = math.floor(total / 60)
+	local s = total % 60
+	return string.format("%02d:%02d", m, s)
+end
 
-local RotateToggle = Instance.new("TextButton", SettingsPanel)
-RotateToggle.Size = UDim2.new(1, 0, 0, 35)
-RotateToggle.Text = "🔄 Toggle Rotate: ON"
-RotateToggle.TextColor3 = Color3.fromRGB(255, 255, 255)
-RotateToggle.TextSize = 12
-RotateToggle.Font = Enum.Font.GothamBold
-RotateToggle.BackgroundColor3 = Color3.fromRGB(46, 139, 87)
-Instance.new("UICorner", RotateToggle).CornerRadius = UDim.new(0, 8)
+-- ====================================================================
+-- DRAG HELPER (MOUSE + TOUCH)
+-- ====================================================================
+local function makeSmoothDraggable(dragHandle, targetFrame, onDragChanged)
+	local dragging = false
+	local dragStart = Vector2.zero
+	local startPos = targetFrame.Position
 
-RotateToggle.MouseButton1Click:Connect(function()
-    rotateActive = not rotateActive
-    if rotateActive then
-        RotateToggle.Text = "🔄 Toggle Rotate: ON"
-        RotateToggle.BackgroundColor3 = Color3.fromRGB(46, 139, 87)
-    else
-        RotateToggle.Text = "🔄 Toggle Rotate: OFF"
-        RotateToggle.BackgroundColor3 = Color3.fromRGB(180, 50, 50)
-    end
+	local function updatePos(pos2D)
+		safeRun("DragUpdate", function()
+			if not targetFrame or not targetFrame.Parent then return end
+			local dx = pos2D.X - dragStart.X
+			local dy = pos2D.Y - dragStart.Y
+
+			local cam = getCam()
+			local vw = cam and cam.ViewportSize.X or 1280
+			local vh = cam and cam.ViewportSize.Y or 720
+			local fw = math.max(40, targetFrame.AbsoluteSize.X)
+			local fh = math.max(24, targetFrame.AbsoluteSize.Y)
+
+			local nextX = math.clamp(
+				startPos.X.Offset + dx,
+				(fw * targetFrame.AnchorPoint.X) - (fw * 0.75),
+				vw - (fw * (1 - targetFrame.AnchorPoint.X)) + (fw * 0.75)
+			)
+			local nextY = math.clamp(
+				startPos.Y.Offset + dy,
+				(fh * targetFrame.AnchorPoint.Y) - (fh * 0.65),
+				vh - (fh * (1 - targetFrame.AnchorPoint.Y)) + (fh * 0.65)
+			)
+
+			targetFrame.Position = UDim2.new(startPos.X.Scale, nextX, startPos.Y.Scale, nextY)
+			if onDragChanged then
+				onDragChanged(targetFrame.Position)
+			end
+		end)
+	end
+
+	dragHandle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = Vector2.new(input.Position.X, input.Position.Y)
+			startPos = targetFrame.Position
+		end
+	end)
+
+	U.InputChanged:Connect(function(input)
+		if not dragging then return end
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			updatePos(Vector2.new(input.Position.X, input.Position.Y))
+		end
+	end)
+
+	U.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
+end
+
+-- ====================================================================
+-- GRADIENT 360 TWEEN & THEME SYNC REGISTRIES
+-- ====================================================================
+local activeGradientTweens = {}
+local themeTextLabels = {}
+local accentColorFrames = {}
+local themeStrokes = {}
+local responsiveFrames = {}
+local styledTabImgLabels = {}
+
+local function buildThemeColorSequence()
+	return ColorSequence.new({
+		ColorSequenceKeypoint.new(0, currentAccentGreen),
+		ColorSequenceKeypoint.new(0.35, Color3.fromRGB(255, 255, 255)),
+		ColorSequenceKeypoint.new(0.7, currentThemeColor),
+		ColorSequenceKeypoint.new(1, currentAccentGreen)
+	})
+end
+
+local function attachGradient360(target, duration)
+	if not target then return end
+	safeRun("Gradient360", function()
+		local grad = target:FindFirstChildOfClass("UIGradient")
+		if not grad then
+			grad = Instance.new("UIGradient")
+			grad.Parent = target
+		end
+		grad.Color = buildThemeColorSequence()
+		grad.Rotation = 0
+
+		local tween = TS:Create(
+			grad,
+			TweenInfo.new(duration or 3.0, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, false),
+			{ Rotation = 360 }
+		)
+		tween:Play()
+		table.insert(activeGradientTweens, { gradient = grad, tween = tween })
+	end)
+end
+
+local function registerThemeText(labelObj, formatterFn)
+	if not labelObj then return end
+	table.insert(themeTextLabels, { label = labelObj, formatter = formatterFn })
+end
+
+local function refreshAllThemeColors()
+	local seq = buildThemeColorSequence()
+	for _, item in ipairs(activeGradientTweens) do
+		if item.gradient and item.gradient.Parent then
+			item.gradient.Color = seq
+		end
+	end
+	for _, st in ipairs(themeStrokes) do
+		if st and st.Parent then
+			st.Color = currentThemeColor
+		end
+	end
+	for _, fr in ipairs(accentColorFrames) do
+		if fr and fr.Parent then
+			fr.BackgroundColor3 = currentAccentGreen
+		end
+	end
+	for _, entry in ipairs(themeTextLabels) do
+		if entry.label and entry.label.Parent then
+			if entry.formatter then
+				pcall(function()
+					entry.label.Text = entry.formatter(currentThemeColor, toRgbStr(currentThemeColor))
+				end)
+			else
+				entry.label.TextColor3 = currentThemeColor
+			end
+		end
+	end
+end
+
+local function sL(u)
+	task.spawn(function()
+		local o, r = pcall(function() return game:HttpGet(u) end)
+		if o and r then
+			local fn, err = loadstring(r)
+			if fn then
+				pcall(fn)
+			else
+				warn("[RLX HUB Error]: " .. tostring(err))
+			end
+		end
+	end)
+end
+
+-- ====================================================================
+-- MAIN GUI & SHARED STYLING HELPERS
+-- ====================================================================
+local SG = Instance.new("ScreenGui")
+SG.Name = "RLX_ANJASZ"
+SG.ResetOnSpawn = false
+SG.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+SG.IgnoreGuiInset = true
+SG.Parent = pG
+
+local cS = Instance.new("Sound")
+cS.SoundId = "rbxassetid://9118823101"
+cS.Volume = 0.5
+cS.Parent = SG
+local function Ck()
+	pcall(function() cS:Play() end)
+end
+
+local NotifyContainer = Instance.new("Frame")
+NotifyContainer.Name = "NotifyContainer"
+NotifyContainer.Size = UDim2.new(0, 225, 1, -24)
+NotifyContainer.Position = UDim2.new(1, -235, 0, 12)
+NotifyContainer.BackgroundTransparency = 1
+NotifyContainer.ZIndex = 50
+NotifyContainer.Parent = SG
+
+local function registerResponsiveFrame(frameObj, baseTrans)
+	table.insert(responsiveFrames, { frame = frameObj, base = baseTrans or 0.18 })
+end
+
+local function addLuxuryColorFrame(parent, width, height, xOffset)
+	local frameAccent = Instance.new("Frame")
+	frameAccent.Name = "LuxuryColorFrame"
+	frameAccent.Size = UDim2.new(0, width or 3, height or 0.7, 0)
+	frameAccent.Position = UDim2.new(0, xOffset or 5, (1 - (height or 0.7)) * 0.5, 0)
+	frameAccent.BackgroundColor3 = currentAccentGreen
+	frameAccent.BorderSizePixel = 0
+	frameAccent.Active = false
+	frameAccent.ZIndex = (parent.ZIndex or 15) + 1
+	frameAccent.Parent = parent
+	getOrCreateCorner(frameAccent, UDim.new(1, 0))
+
+	table.insert(accentColorFrames, frameAccent)
+	return frameAccent
+end
+
+local function attachFullTabArtwork(parentBtn, imgTrans)
+	local bgArt = Instance.new("ImageLabel")
+	bgArt.Name = "TabFullArtwork"
+	bgArt.Size = UDim2.new(1, 0, 1, 0)
+	bgArt.Position = UDim2.new(0, 0, 0, 0)
+	bgArt.BackgroundTransparency = 1
+	bgArt.Image = TAB_IMAGE_ASSET
+	bgArt.ImageColor3 = Color3.fromRGB(255, 255, 255)
+	bgArt.ImageTransparency = imgTrans or 0.35
+	bgArt.ScaleType = Enum.ScaleType.Crop
+	bgArt.Visible = useTabImageBg
+	bgArt.Active = false
+	bgArt.ZIndex = (parentBtn.ZIndex or 15) + 1
+	bgArt.Parent = parentBtn
+	getOrCreateCorner(bgArt, UDim.new(0, 6))
+
+	local scrim = Instance.new("Frame")
+	scrim.Name = "TabTextScrim"
+	scrim.Size = UDim2.new(1, 0, 1, 0)
+	scrim.Position = UDim2.new(0, 0, 0, 0)
+	scrim.BackgroundColor3 = Color3.fromRGB(8, 16, 12)
+	scrim.BackgroundTransparency = 0.42
+	scrim.BorderSizePixel = 0
+	scrim.Active = false
+	scrim.ZIndex = (parentBtn.ZIndex or 15) + 2
+	scrim.Parent = parentBtn
+	getOrCreateCorner(scrim, UDim.new(0, 6))
+
+	table.insert(styledTabImgLabels, { art = bgArt, scrim = scrim })
+	return bgArt, scrim
+end
+
+local function applyReadableTextStyle(textLabelObj, strokeColor)
+	textLabelObj.TextColor3 = Color3.fromRGB(255, 255, 255)
+	textLabelObj.TextStrokeColor3 = strokeColor or Color3.fromRGB(0, 0, 0)
+	textLabelObj.TextStrokeTransparency = 0.15
+	local tStroke = Instance.new("UIStroke")
+	tStroke.Thickness = 1.15
+	tStroke.Color = Color3.fromRGB(5, 10, 8)
+	tStroke.Transparency = 0.25
+	tStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+	tStroke.Parent = textLabelObj
+	return tStroke
+end
+
+local function ShowNotif(title, message)
+	task.spawn(function()
+		safeRun("Notif", function()
+			local NotifBox = Instance.new("Frame")
+			NotifBox.Size = UDim2.new(1, 0, 0, 48)
+			NotifBox.BackgroundColor3 = Color3.fromRGB(12, 20, 16)
+			NotifBox.BackgroundTransparency = 0.15
+			NotifBox.Position = UDim2.new(1.5, 0, 0, math.max(0, (#NotifyContainer:GetChildren() - 1) * 54))
+			NotifBox.ClipsDescendants = true
+			NotifBox.Active = false
+			NotifBox.Parent = NotifyContainer
+			getOrCreateCorner(NotifBox, UDim.new(0, 8))
+
+			addLuxuryColorFrame(NotifBox, 3, 0.72, 5)
+
+			local nStroke = Instance.new("UIStroke")
+			nStroke.Thickness = 1.25
+			nStroke.Color = currentThemeColor
+			nStroke.Parent = NotifBox
+			table.insert(themeStrokes, nStroke)
+			attachGradient360(nStroke, 2.8)
+
+			local cHex = toRgbStr(currentThemeColor)
+
+			local nTitle = Instance.new("TextLabel")
+			nTitle.Size = UDim2.new(1, 0, 0, 18)
+			nTitle.Position = UDim2.new(0, 0, 0, 5)
+			nTitle.RichText = true
+			nTitle.Text = "<font color='rgb(" .. cHex .. ")'><b>" .. string.upper(title) .. "</b></font>"
+			nTitle.Font = Enum.Font.GothamBold
+			nTitle.TextSize = 10
+			nTitle.BackgroundTransparency = 1
+			nTitle.TextXAlignment = Enum.TextXAlignment.Center
+			nTitle.TextYAlignment = Enum.TextYAlignment.Center
+			nTitle.Active = false
+			nTitle.Parent = NotifBox
+			applyReadableTextStyle(nTitle)
+			attachGradient360(nTitle, 3.4)
+			registerThemeText(nTitle, function(_, hex)
+				return "<font color='rgb(" .. hex .. ")'><b>" .. string.upper(title) .. "</b></font>"
+			end)
+
+			local nMsg = Instance.new("TextLabel")
+			nMsg.Size = UDim2.new(1, 0, 0, 18)
+			nMsg.Position = UDim2.new(0, 0, 0, 24)
+			nMsg.RichText = true
+			nMsg.Text = "<i>" .. message .. "</i>"
+			nMsg.Font = Enum.Font.GothamMedium
+			nMsg.TextSize = 9
+			nMsg.BackgroundTransparency = 1
+			nMsg.TextXAlignment = Enum.TextXAlignment.Center
+			nMsg.TextYAlignment = Enum.TextYAlignment.Center
+			nMsg.Active = false
+			nMsg.Parent = NotifBox
+			applyReadableTextStyle(nMsg)
+
+			TS:Create(NotifBox, TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+				Position = UDim2.new(0, 0, 0, NotifBox.Position.Y.Offset)
+			}):Play()
+
+			task.wait(2.4)
+
+			TS:Create(NotifBox, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {
+				Position = UDim2.new(1.5, 0, 0, NotifBox.Position.Y.Offset)
+			}):Play()
+
+			task.wait(0.3)
+			if NotifBox and NotifBox.Parent then NotifBox:Destroy() end
+		end)
+	end)
+end
+
+-- ====================================================================
+-- MAIN HUB FRAME + LIVE BG + SNOW / RAIN / LEAF / LOVE PARTICLES
+-- ====================================================================
+local M = Instance.new("Frame")
+M.Name = "MainHubFrame"
+M.Size = UDim2.new(0, 650, 0, 380)
+M.BackgroundColor3 = Color3.fromRGB(9, 15, 13)
+M.BackgroundTransparency = defaultFrameTransparency
+M.BorderSizePixel = 0
+M.Visible = false
+M.AnchorPoint = Vector2.new(0.5, 0.5)
+M.Position = UDim2.new(0.5, 0, 0.5, 0)
+M.ClipsDescendants = true
+M.ZIndex = 10
+M.Parent = SG
+getOrCreateCorner(M, UDim.new(0, 14))
+
+local BgImg = Instance.new("ImageLabel")
+BgImg.Name = "HubBackgroundImage"
+BgImg.Size = UDim2.new(1, 0, 1, 0)
+BgImg.BackgroundTransparency = 1
+BgImg.Image = currentBgImage
+BgImg.ImageColor3 = Color3.fromRGB(255, 255, 255)
+BgImg.ImageTransparency = bgImageTransparencyPct / 100
+BgImg.ScaleType = Enum.ScaleType.Crop
+BgImg.Active = false
+BgImg.ZIndex = 11
+BgImg.Parent = M
+getOrCreateCorner(BgImg, UDim.new(0, 14))
+
+local MS = Instance.new("UIStroke")
+MS.Thickness = 1.8
+MS.Color = currentThemeColor
+MS.Parent = M
+table.insert(themeStrokes, MS)
+attachGradient360(MS, 3.2)
+
+local SnowHolder = Instance.new("Frame")
+SnowHolder.Name = "SnowParticles"
+SnowHolder.Size = UDim2.new(1, 0, 1, 0)
+SnowHolder.BackgroundTransparency = 1
+SnowHolder.ClipsDescendants = true
+SnowHolder.Active = false
+SnowHolder.ZIndex = 12
+SnowHolder.Parent = M
+
+local snowFlakes = {}
+local function clearFlakeIcons(entry)
+	if entry.icon then
+		pcall(function() entry.icon:Destroy() end)
+		entry.icon = nil
+	end
+end
+
+local function applyFallFlakeStyle(f)
+	clearFlakeIcons(f)
+	if uiFallMode == "Rain" then
+		f.ui.BackgroundTransparency = 0.35
+		f.ui.BackgroundColor3 = (f.isAccent and currentThemeColor or Color3.fromRGB(155, 225, 255))
+		f.ui.Size = UDim2.new(0, 2, 0, math.random(9, 15))
+		getOrCreateCorner(f.ui, UDim.new(1, 0))
+		f.speedY = math.random(220, 340)
+		f.windSpeed = -26
+		f.swayAmp = 0
+		f.spinSpeed = 0
+	elseif uiFallMode == "Leaf" then
+		local sz = math.clamp(math.floor(11 + f.depth * 9), 11, 20)
+		f.ui.Size = UDim2.new(0, sz, 0, sz)
+		f.ui.BackgroundTransparency = 1
+		local img = Instance.new("ImageLabel")
+		img.Name = "LeafSprite"
+		img.Size = UDim2.new(1, 0, 1, 0)
+		img.BackgroundTransparency = 1
+		img.Image = LEAF_PARTICLE_ASSET
+		img.ImageColor3 = (f.isAccent and currentThemeColor or Color3.fromRGB(255, 255, 255))
+		img.ImageTransparency = math.clamp(0.42 - (f.depth * 0.25), 0.12, 0.42)
+		img.ScaleType = Enum.ScaleType.Fit
+		img.Active = false
+		img.ZIndex = 12
+		img.Parent = f.ui
+		f.icon = img
+		f.speedY = (20 + f.depth * 26) * (math.random(85, 115) / 100)
+		f.windSpeed = math.random(4, 16) * f.depth
+		f.swayAmp = (12 + f.depth * 16)
+		f.spinSpeed = math.random(-95, 95)
+	elseif uiFallMode == "Love" then
+		local sz = math.clamp(math.floor(11 + f.depth * 9), 11, 20)
+		f.ui.Size = UDim2.new(0, sz, 0, sz)
+		f.ui.BackgroundTransparency = 1
+		local img = Instance.new("ImageLabel")
+		img.Name = "LoveSprite"
+		img.Size = UDim2.new(1, 0, 1, 0)
+		img.BackgroundTransparency = 1
+		img.Image = LOVE_PARTICLE_ASSET
+		img.ImageColor3 = (f.isAccent and currentThemeColor or Color3.fromRGB(255, 255, 255))
+		img.ImageTransparency = math.clamp(0.40 - (f.depth * 0.25), 0.10, 0.40)
+		img.ScaleType = Enum.ScaleType.Fit
+		img.Active = false
+		img.ZIndex = 12
+		img.Parent = f.ui
+		f.icon = img
+		f.speedY = (18 + f.depth * 24) * (math.random(85, 115) / 100)
+		f.windSpeed = math.random(-10, 10) * f.depth
+		f.swayAmp = (10 + f.depth * 14)
+		f.spinSpeed = math.random(-45, 45)
+	else
+		local sz = math.clamp(math.floor(3 + f.depth * 5), 3, 8)
+		f.ui.Size = UDim2.new(0, sz, 0, sz)
+		f.ui.BackgroundColor3 = (f.isAccent and currentThemeColor or Color3.fromRGB(240, 255, 248))
+		f.ui.BackgroundTransparency = math.clamp(0.75 - (f.depth * 0.45), 0.25, 0.72)
+		getOrCreateCorner(f.ui, UDim.new(1, 0))
+		f.speedY = (14 + f.depth * 28) * (math.random(85, 115) / 100)
+		f.windSpeed = math.random(-9, 9) * f.depth
+		f.swayAmp = (6 + f.depth * 14)
+		f.spinSpeed = 0
+	end
+end
+
+local function createSnowSystem(count)
+	for i = 1, count do
+		local depth = math.random(35, 100) / 100
+		local flake = Instance.new("Frame")
+		flake.Name = "SnowFlake_" .. i
+		flake.Position = UDim2.new(math.random(2, 98) / 100, 0, 0, math.random(-260, 0))
+		flake.BorderSizePixel = 0
+		flake.Active = false
+		flake.ZIndex = 12
+		flake.Parent = SnowHolder
+
+		local entry = {
+			ui = flake,
+			icon = nil,
+			depth = depth,
+			isAccent = (i % 4 == 0),
+			speedY = 25,
+			windSpeed = 0,
+			swayAmp = 8,
+			swayFreq = math.random(110, 210) / 100,
+			spinSpeed = 0,
+			phase = math.random() * math.pi * 2,
+			anchorX = flake.Position.X.Scale
+		}
+		applyFallFlakeStyle(entry)
+		table.insert(snowFlakes, entry)
+	end
+end
+createSnowSystem(28)
+
+local function setFallMode(modeName)
+	if modeName == "None" then
+		uiFallEnabled = false
+		uiFallMode = "None"
+		SnowHolder.Visible = false
+	else
+		uiFallEnabled = true
+		uiFallMode = modeName
+		SnowHolder.Visible = true
+		for _, f in ipairs(snowFlakes) do
+			applyFallFlakeStyle(f)
+		end
+	end
+end
+
+R.RenderStepped:Connect(function(dt)
+	if not uiFallEnabled or not M.Visible then return end
+	local hubW = math.max(1, M.AbsoluteSize.X)
+	local hubH = math.max(1, M.AbsoluteSize.Y)
+	local now = os.clock()
+
+	for _, f in ipairs(snowFlakes) do
+		local pos = f.ui.Position
+		local nextY = pos.Y.Offset + (f.speedY * dt)
+		f.anchorX = f.anchorX + ((f.windSpeed * dt) / hubW)
+
+		if f.anchorX > 0.98 then
+			f.anchorX = 0.02
+		elseif f.anchorX < 0.02 then
+			f.anchorX = 0.98
+		end
+
+		if nextY > hubH + 18 then
+			nextY = -math.random(14, 38)
+			f.anchorX = math.random(4, 96) / 100
+			f.phase = math.random() * math.pi * 2
+		end
+
+		local swayOffsetX = (f.swayAmp > 0) and (math.sin((now * f.swayFreq) + f.phase) * f.swayAmp) or 0
+		f.ui.Position = UDim2.new(f.anchorX, swayOffsetX, 0, nextY)
+
+		if f.icon and f.spinSpeed ~= 0 then
+			f.icon.Rotation = (f.icon.Rotation + (f.spinSpeed * dt)) % 360
+		end
+	end
 end)
 
--- ABOUT PANEL
-local AboutText = Instance.new("TextLabel", AboutPanel)
-AboutText.Size = UDim2.new(1, 0, 1, 0)
-AboutText.Text = "👑 MasterRLX Blackhole V3\n\n✨ Features:\n- Realtime Unanchored Part Auto-Detect\n- Advanced Player Targeting & Auto-Follow\n- Custom Glassmorphism UI & Rainbow Border\n- Optimized Network Simulation Radius\n\n🕊️ Dev by anjaszrelaxz"
-AboutText.TextColor3 = Color3.fromRGB(200, 200, 200)
-AboutText.TextSize = 13
-AboutText.Font = Enum.Font.Gotham
-AboutText.TextWrapped = true
-AboutText.BackgroundTransparency = 1
+-- ====================================================================
+-- TOP TOGGLE & CENTERED HEADER (TB)
+-- ====================================================================
+local Tg = Instance.new("TextButton")
+Tg.Name = "RLX_ToggleText"
+Tg.BackgroundColor3 = Color3.fromRGB(12, 26, 20)
+Tg.BackgroundTransparency = 0.15
+Tg.Size = UDim2.new(0, 146, 0, 34)
+Tg.AnchorPoint = Vector2.new(0.5, 0)
+Tg.Position = UDim2.new(0.5, 0, 0, 8)
+Tg.Text = ""
+Tg.AutoButtonColor = true
+Tg.Visible = true
+Tg.ZIndex = 25
+Tg.Parent = SG
+getOrCreateCorner(Tg, UDim.new(0, 8))
+addLuxuryColorFrame(Tg, 3, 0.65, 5)
+attachFullTabArtwork(Tg, 0.45)
 
--- Minimize & Close Button Functionality
-local minimized = false
-MinimizeBtn.MouseButton1Click:Connect(function()
-    minimized = not minimized
-    Container.Visible = not minimized
-    TabBar.Visible = not minimized
-    if minimized then
-        MainFrame.Size = UDim2.new(0, 440, 0, 45)
-        MinimizeBtn.Text = "+"
-    else
-        MainFrame.Size = UDim2.new(0, 440, 0, 520)
-        MinimizeBtn.Text = "-"
-    end
+local tgLbl = Instance.new("TextLabel")
+tgLbl.Size = UDim2.new(1, 0, 1, 0)
+tgLbl.Position = UDim2.new(0, 0, 0, 0)
+tgLbl.BackgroundTransparency = 1
+tgLbl.RichText = true
+tgLbl.Text = "<b><font color='rgb(" .. toRgbStr(currentThemeColor) .. ")'>RLX</font> HUB</b>"
+tgLbl.Font = Enum.Font.GothamBold
+tgLbl.TextSize = 12
+tgLbl.TextXAlignment = Enum.TextXAlignment.Center
+tgLbl.TextYAlignment = Enum.TextYAlignment.Center
+tgLbl.Active = false
+tgLbl.ZIndex = 28
+tgLbl.Parent = Tg
+applyReadableTextStyle(tgLbl)
+attachGradient360(tgLbl, 3.0)
+registerThemeText(tgLbl, function(_, hex)
+	return "<b><font color='rgb(" .. hex .. ")'>RLX</font> HUB</b>"
 end)
 
-CloseBtn.MouseButton1Click:Connect(function()
-    if blackHoleActive then toggleBlackHole() end
-    ScreenGui:Destroy()
+local tgStroke = Instance.new("UIStroke")
+tgStroke.Thickness = 1.35
+tgStroke.Color = currentThemeColor
+tgStroke.Parent = Tg
+table.insert(themeStrokes, tgStroke)
+attachGradient360(tgStroke, 2.5)
+
+local DragHeader = Instance.new("Frame")
+DragHeader.Name = "DragHeader"
+DragHeader.Size = UDim2.new(1, 0, 0, 38)
+DragHeader.Position = UDim2.new(0, 0, 0, 0)
+DragHeader.BackgroundTransparency = 1
+DragHeader.Active = true
+DragHeader.ZIndex = 19
+DragHeader.Parent = M
+
+local TB = Instance.new("TextLabel")
+TB.Name = "HeaderTitle"
+TB.Size = UDim2.new(1, 0, 1, 0)
+TB.Position = UDim2.new(0, 0, 0, 0)
+TB.BackgroundTransparency = 1
+TB.RichText = true
+TB.Text = "<font color='rgb(" .. toRgbStr(currentThemeColor) .. ")'><b>RLX HUB</b></font>  <font color='rgb(220,240,230)'>|  <i>EXECUTIVE EDITION</i></font>"
+TB.Font = Enum.Font.GothamBold
+TB.TextSize = 11
+TB.TextXAlignment = Enum.TextXAlignment.Center
+TB.TextYAlignment = Enum.TextYAlignment.Center
+TB.TextTruncate = Enum.TextTruncate.AtEnd
+TB.Active = false
+TB.ZIndex = 19
+TB.Parent = DragHeader
+applyReadableTextStyle(TB)
+attachGradient360(TB, 3.5)
+registerThemeText(TB, function(_, hex)
+	return "<font color='rgb(" .. hex .. ")'><b>RLX HUB</b></font>  <font color='rgb(220,240,230)'>|  <i>EXECUTIVE EDITION</i></font>"
+end)
+
+local CB = Instance.new("TextButton")
+CB.Name = "CloseButtonX"
+CB.Size = UDim2.new(0, 32, 0, 32)
+CB.Position = UDim2.new(1, -38, 0, 4)
+CB.BackgroundTransparency = 1
+CB.BorderSizePixel = 0
+CB.RichText = false
+CB.Text = "X"
+CB.TextColor3 = currentThemeColor
+CB.TextSize = 16
+CB.Font = Enum.Font.GothamBold
+CB.ZIndex = 23
+CB.Parent = M
+applyReadableTextStyle(CB)
+registerThemeText(CB, nil)
+
+local function applyResponsiveFrameTransparency()
+	defaultFrameTransparency = math.clamp(frameTransparencyPct / 100, 0, 0.92)
+	if M.Visible then
+		M.BackgroundTransparency = defaultFrameTransparency
+	end
+	for _, entry in ipairs(responsiveFrames) do
+		if entry.frame and entry.frame.Parent then
+			entry.frame.BackgroundTransparency = math.clamp(entry.base + (defaultFrameTransparency - 0.20) * 0.65, 0, 0.92)
+		end
+	end
+end
+
+local function setHubVisible(state)
+	isHubOpen = state
+	M.Visible = isHubOpen
+	if isHubOpen then
+		M.BackgroundTransparency = defaultFrameTransparency
+	end
+end
+
+local sF = Instance.new("Frame")
+sF.Size = UDim2.new(0, 215, 0, 20)
+sF.Position = UDim2.new(1, -225, 1, -26)
+sF.BackgroundTransparency = 1
+sF.Active = false
+sF.ZIndex = 15
+sF.Parent = M
+
+local sLbl = Instance.new("TextLabel")
+sLbl.Size = UDim2.new(1, 0, 1, 0)
+sLbl.Position = UDim2.new(0, 0, 0, 0)
+sLbl.BackgroundTransparency = 1
+sLbl.RichText = true
+sLbl.Text = "<font color='rgb(" .. toRgbStr(currentThemeColor) .. ")'><b>FPS:</b> --</font>  |  <font color='rgb(220,245,232)'><b>PING:</b> -- ms</font>"
+sLbl.Font = Enum.Font.GothamBold
+sLbl.TextSize = 10
+sLbl.TextXAlignment = Enum.TextXAlignment.Center
+sLbl.TextYAlignment = Enum.TextYAlignment.Center
+sLbl.Active = false
+sLbl.ZIndex = 15
+sLbl.Parent = sF
+applyReadableTextStyle(sLbl)
+
+local currentFpsVal = "--"
+local currentPingVal = "--"
+local function updateStatsLabel()
+	sLbl.Text = "<font color='rgb(" .. toRgbStr(currentThemeColor) .. ")'><b>FPS:</b> " .. tostring(currentFpsVal) .. "</font>  |  <font color='rgb(220,245,232)'><b>PING:</b> " .. tostring(currentPingVal) .. " ms</font>"
+end
+registerThemeText(sLbl, function()
+	updateStatsLabel()
+	return sLbl.Text
+end)
+
+local fC, lFU = 0, os.clock()
+R.RenderStepped:Connect(function()
+	fC = fC + 1
+	local n = os.clock()
+	if n - lFU >= 1 then
+		currentFpsVal = math.floor(fC / (n - lFU))
+		local cPng = 0
+		local ok, val = pcall(function() return math.floor(S.Network.ServerStatsItem["Data Ping"]:GetValue()) end)
+		cPng = (ok and type(val) == "number") and val or math.floor((L:GetNetworkPing() or 0) * 1000)
+		currentPingVal = cPng
+		updateStatsLabel()
+		fC = 0
+		lFU = n
+	end
+end)
+
+local userMovedMainHub = false
+local function resetMainHubPos()
+	userMovedMainHub = false
+	M.AnchorPoint = Vector2.new(0.5, 0.5)
+	M.Position = UDim2.new(0.5, 0, 0.5, 0)
+end
+
+local function uL()
+	safeRun("AutoLayout", function()
+		local cam = getCam()
+		local vw = cam and cam.ViewportSize.X or 800
+		local vh = cam and cam.ViewportSize.Y or 600
+
+		if vw < 650 then
+			M.Size = UDim2.new(0, math.clamp(vw - 24, 340, 490), 0, math.clamp(vh - 36, 235, 300))
+		elseif vw < 980 then
+			M.Size = UDim2.new(0, math.clamp(vw - 80, 490, 610), 0, math.clamp(vh - 60, 285, 355))
+		else
+			M.Size = UDim2.new(0, math.clamp(vw - 160, 610, 720), 0, math.clamp(vh - 80, 355, 425))
+		end
+
+		M.AnchorPoint = Vector2.new(0.5, 0.5)
+		if not userMovedMainHub then
+			M.Position = UDim2.new(0.5, 0, 0.5, 0)
+		end
+		applyResponsiveFrameTransparency()
+	end)
+end
+uL()
+
+makeSmoothDraggable(DragHeader, M, function()
+	userMovedMainHub = true
+end)
+makeSmoothDraggable(Tg, Tg, nil)
+
+do
+	local cam = getCam()
+	if cam then
+		cam:GetPropertyChangedSignal("ViewportSize"):Connect(uL)
+	end
+end
+
+Tg.MouseButton1Click:Connect(function()
+	Ck()
+	setHubVisible(not isHubOpen)
+end)
+
+CB.MouseButton1Click:Connect(function()
+	Ck()
+	setHubVisible(false)
+end)
+
+-- ====================================================================
+-- SIDEBAR & TAB LIST TERATUR (1..12) + TEKS SIMETRIS DI TENGAH
+-- ====================================================================
+local Sb = Instance.new("ScrollingFrame")
+Sb.Name = "Sidebar"
+Sb.Size = UDim2.new(0, 162, 1, -58)
+Sb.Position = UDim2.new(0, 12, 0, 44)
+Sb.BackgroundColor3 = Color3.fromRGB(9, 18, 14)
+Sb.BackgroundTransparency = 0.25
+Sb.BorderSizePixel = 0
+Sb.ScrollBarThickness = 2
+Sb.ScrollBarImageColor3 = currentThemeColor
+Sb.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
+Sb.ScrollingDirection = Enum.ScrollingDirection.Y
+Sb.AutomaticCanvasSize = Enum.AutomaticSize.Y
+Sb.CanvasSize = UDim2.new(0, 0, 0, 0)
+Sb.Active = true
+Sb.ZIndex = 14
+Sb.Parent = M
+getOrCreateCorner(Sb, UDim.new(0, 8))
+registerResponsiveFrame(Sb, 0.25)
+
+local sLy = Instance.new("UIListLayout")
+sLy.Padding = UDim.new(0, 5)
+sLy.HorizontalAlignment = Enum.HorizontalAlignment.Center
+sLy.SortOrder = Enum.SortOrder.LayoutOrder
+sLy.Parent = Sb
+
+local sPd = Instance.new("UIPadding")
+sPd.PaddingTop = UDim.new(0, 8)
+sPd.PaddingBottom = UDim.new(0, 8)
+sPd.Parent = Sb
+
+local Ct = Instance.new("Frame")
+Ct.Size = UDim2.new(1, -196, 1, -58)
+Ct.Position = UDim2.new(0, 184, 0, 44)
+Ct.BackgroundTransparency = 1
+Ct.Active = false
+Ct.ZIndex = 14
+Ct.Parent = M
+
+local Pgs = {}
+local function cPg(n)
+	local p = Instance.new("ScrollingFrame")
+	p.Name = n .. "Page"
+	p.Size = UDim2.new(1, 0, 1, 0)
+	p.BackgroundTransparency = 1
+	p.Visible = false
+	p.ScrollBarThickness = 3
+	p.ScrollBarImageColor3 = currentThemeColor
+	p.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
+	p.ScrollingDirection = Enum.ScrollingDirection.Y
+	p.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	p.CanvasSize = UDim2.new(0, 0, 0, 0)
+	p.Active = true
+	p.ClipsDescendants = true
+	p.ZIndex = 14
+	p.Parent = Ct
+
+	local ly = Instance.new("UIListLayout")
+	ly.Padding = UDim.new(0, 7)
+	ly.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	ly.SortOrder = Enum.SortOrder.LayoutOrder
+	ly.Parent = p
+
+	local pd = Instance.new("UIPadding")
+	pd.PaddingTop = UDim.new(0, 4)
+	pd.PaddingBottom = UDim.new(0, 25)
+	pd.Parent = p
+
+	Pgs[n] = p
+	return p
+end
+
+local tabButtons = {}
+local function refreshTabVisuals()
+	local hex = toRgbStr(currentThemeColor)
+	for _, item in ipairs(tabButtons) do
+		local isSelected = (item.PageName == activeTabName)
+		if isSelected then
+			item.Label.Text = "<font color='rgb(" .. hex .. ")'><b>" .. item.RawTitle .. "</b></font>"
+			item.Button.BackgroundColor3 = currentTabActiveBg
+			item.Button.BackgroundTransparency = 0.15
+			item.ColorBar.BackgroundColor3 = currentThemeColor
+			item.ColorBar.BackgroundTransparency = 0
+			item.Stroke.Color = currentThemeColor
+			item.Stroke.Transparency = 0.05
+			item.Scrim.BackgroundTransparency = 0.30
+		else
+			item.Label.Text = "<font color='rgb(245,252,248)'><b>" .. item.RawTitle .. "</b></font>"
+			item.Button.BackgroundColor3 = Color3.fromRGB(14, 26, 21)
+			item.Button.BackgroundTransparency = 0.25
+			item.ColorBar.BackgroundColor3 = currentThemeColor
+			item.ColorBar.BackgroundTransparency = 0.45
+			item.Stroke.Color = currentThemeColor
+			item.Stroke.Transparency = 0.55
+			item.Scrim.BackgroundTransparency = 0.46
+		end
+	end
+end
+
+local function selectTab(n)
+	activeTabName = n
+	for k, v in pairs(Pgs) do
+		v.Visible = (k == n)
+	end
+	refreshTabVisuals()
+end
+
+local tabOrderCounter = 0
+local function cTb(t, n)
+	tabOrderCounter = tabOrderCounter + 1
+	local b = Instance.new("TextButton")
+	b.Name = "Tab_" .. n
+	b.LayoutOrder = tabOrderCounter
+	b.Size = UDim2.new(0.95, 0, 0, 32)
+	b.BackgroundColor3 = Color3.fromRGB(14, 26, 21)
+	b.BackgroundTransparency = 0.25
+	b.Text = ""
+	b.AutoButtonColor = true
+	b.BorderSizePixel = 0
+	b.ClipsDescendants = true
+	b.ZIndex = 16
+	b.Parent = Sb
+	getOrCreateCorner(b, UDim.new(0, 6))
+
+	local colorBar = addLuxuryColorFrame(b, 3, 0.7, 4)
+	colorBar.BackgroundTransparency = 0.45
+
+	local _, scrim = attachFullTabArtwork(b, 0.32)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, 0, 1, 0)
+	lbl.Position = UDim2.new(0, 0, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.RichText = true
+	lbl.Text = "<font color='rgb(245,252,248)'><b>" .. t .. "</b></font>"
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 10
+	lbl.TextXAlignment = Enum.TextXAlignment.Center
+	lbl.TextYAlignment = Enum.TextYAlignment.Center
+	lbl.TextTruncate = Enum.TextTruncate.AtEnd
+	lbl.Active = false
+	lbl.ZIndex = 19
+	lbl.Parent = b
+	applyReadableTextStyle(lbl)
+	attachGradient360(lbl, 3.6)
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Thickness = 1
+	stroke.Transparency = 0.55
+	stroke.Color = currentThemeColor
+	stroke.Parent = b
+	table.insert(themeStrokes, stroke)
+	attachGradient360(stroke, 3.0)
+
+	b.Activated:Connect(function()
+		Ck()
+		selectTab(n)
+	end)
+
+	table.insert(tabButtons, {
+		Button = b,
+		Label = lbl,
+		PageName = n,
+		RawTitle = t,
+		ColorBar = colorBar,
+		Stroke = stroke,
+		Scrim = scrim
+	})
+	return b
+end
+
+local hP = cPg("Home")
+local rP = cPg("Rules")
+local mP = cPg("MainScrip")
+local muP = cPg("Music")
+local pP = cPg("Player")
+local lP = cPg("Lighting")
+local cP = cPg("Cinematic")
+local vP = cPg("Visual")
+local ptP = cPg("Particles")
+local uiImgP = cPg("UIImages")
+local sToolsP = cPg("ServerTools")
+local thP = cPg("Themes")
+
+local btnOrderMap = {}
+local function sBt(parent, text, callback)
+	local key = tostring(parent)
+	btnOrderMap[key] = (btnOrderMap[key] or 0) + 1
+
+	local b = Instance.new("TextButton")
+	b.LayoutOrder = btnOrderMap[key]
+	b.Size = UDim2.new(0.95, 0, 0, 34)
+	b.BackgroundColor3 = Color3.fromRGB(15, 24, 20)
+	b.BackgroundTransparency = 0.18
+	b.Text = ""
+	b.AutoButtonColor = true
+	b.BorderSizePixel = 0
+	b.ClipsDescendants = true
+	b.ZIndex = 16
+	b.Parent = parent
+	getOrCreateCorner(b, UDim.new(0, 6))
+	addLuxuryColorFrame(b, 3, 0.65, 5)
+	attachFullTabArtwork(b, 0.42)
+	registerResponsiveFrame(b, 0.18)
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Thickness = 1
+	stroke.Transparency = 0.55
+	stroke.Color = currentThemeColor
+	stroke.Parent = b
+	table.insert(themeStrokes, stroke)
+	attachGradient360(stroke, 3.2)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, 0, 1, 0)
+	lbl.Position = UDim2.new(0, 0, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.RichText = true
+	lbl.Text = "<font color='rgb(255,255,255)'><b>" .. text .. "</b></font>"
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 11
+	lbl.TextXAlignment = Enum.TextXAlignment.Center
+	lbl.TextYAlignment = Enum.TextYAlignment.Center
+	lbl.TextTruncate = Enum.TextTruncate.AtEnd
+	lbl.Active = false
+	lbl.ZIndex = 19
+	lbl.Parent = b
+	applyReadableTextStyle(lbl)
+	attachGradient360(lbl, 3.8)
+
+	b.Activated:Connect(function()
+		Ck()
+		pcall(callback, b, lbl)
+	end)
+	return b, lbl
+end
+
+local function cSl(parent, labelText, minVal, maxVal, defaultVal, callback, suffix)
+	local key = tostring(parent)
+	btnOrderMap[key] = (btnOrderMap[key] or 0) + 1
+
+	local holder = Instance.new("Frame")
+	holder.LayoutOrder = btnOrderMap[key]
+	holder.Size = UDim2.new(0.95, 0, 0, 44)
+	holder.BackgroundColor3 = Color3.fromRGB(14, 24, 19)
+	holder.BackgroundTransparency = 0.18
+	holder.ZIndex = 15
+	holder.Parent = parent
+	getOrCreateCorner(holder, UDim.new(0, 6))
+	addLuxuryColorFrame(holder, 3, 0.68, 5)
+	registerResponsiveFrame(holder, 0.18)
+
+	local hStroke = Instance.new("UIStroke")
+	hStroke.Thickness = 1
+	hStroke.Transparency = 0.65
+	hStroke.Color = currentThemeColor
+	hStroke.Parent = holder
+	table.insert(themeStrokes, hStroke)
+	attachGradient360(hStroke, 3.4)
+
+	local curVal = defaultVal or minVal
+	local sfx = suffix or ""
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, 0, 0, 18)
+	lbl.Position = UDim2.new(0, 0, 0, 4)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = labelText .. " : " .. tostring(curVal) .. sfx
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 10
+	lbl.TextXAlignment = Enum.TextXAlignment.Center
+	lbl.TextYAlignment = Enum.TextYAlignment.Center
+	lbl.Active = false
+	lbl.ZIndex = 16
+	lbl.Parent = holder
+	applyReadableTextStyle(lbl)
+
+	local track = Instance.new("Frame")
+	track.Size = UDim2.new(1, -28, 0, 8)
+	track.Position = UDim2.new(0, 14, 0, 27)
+	track.BackgroundColor3 = Color3.fromRGB(26, 46, 36)
+	track.Active = true
+	track.ZIndex = 16
+	track.Parent = holder
+	getOrCreateCorner(track, UDim.new(1, 0))
+
+	local ratioInit = math.clamp((curVal - minVal) / math.max(maxVal - minVal, 0.0001), 0, 1)
+	local fill = Instance.new("Frame")
+	fill.Size = UDim2.new(ratioInit, 0, 1, 0)
+	fill.BackgroundColor3 = currentThemeColor
+	fill.Active = false
+	fill.ZIndex = 17
+	fill.Parent = track
+	getOrCreateCorner(fill, UDim.new(1, 0))
+	table.insert(accentColorFrames, fill)
+	attachGradient360(fill, 2.6)
+
+	local dragging = false
+	local function applyFromInput(input)
+		local w = track.AbsoluteSize.X
+		if w <= 1 then return end
+		local r = math.clamp((input.Position.X - track.AbsolutePosition.X) / w, 0, 1)
+		local raw = minVal + (r * (maxVal - minVal))
+		local snapped = (maxVal - minVal >= 20) and math.floor(raw + 0.5) or (math.floor(raw * 10 + 0.5) / 10)
+		curVal = snapped
+		local finalRatio = math.clamp((curVal - minVal) / math.max(maxVal - minVal, 0.0001), 0, 1)
+		fill.Size = UDim2.new(finalRatio, 0, 1, 0)
+		lbl.Text = labelText .. " : " .. tostring(curVal) .. sfx
+		pcall(callback, curVal)
+	end
+
+	track.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			applyFromInput(input)
+		end
+	end)
+	U.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			applyFromInput(input)
+		end
+	end)
+	U.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
+
+	return holder
+end
+
+-- ====================================================================
+-- 1. HOME & 2. RULES & 3. MAINSCRIP
+-- ====================================================================
+safeRun("HomeRulesMainScrip", function()
+	local Pr = Instance.new("Frame")
+	Pr.LayoutOrder = 1
+	Pr.Size = UDim2.new(0.95, 0, 0, 96)
+	Pr.BackgroundColor3 = Color3.fromRGB(14, 24, 19)
+	Pr.BackgroundTransparency = 0.18
+	Pr.ZIndex = 15
+	Pr.Parent = hP
+	getOrCreateCorner(Pr, UDim.new(0, 8))
+	addLuxuryColorFrame(Pr, 3, 0.75, 5)
+	registerResponsiveFrame(Pr, 0.18)
+
+	local prStroke = Instance.new("UIStroke")
+	prStroke.Thickness = 1
+	prStroke.Transparency = 0.6
+	prStroke.Color = currentThemeColor
+	prStroke.Parent = Pr
+	table.insert(themeStrokes, prStroke)
+	attachGradient360(prStroke, 3.2)
+
+	local Av = Instance.new("ImageLabel")
+	Av.Size = UDim2.new(0, 56, 0, 56)
+	Av.Position = UDim2.new(0, 16, 0.5, -28)
+	Av.BackgroundTransparency = 1
+	Av.ScaleType = Enum.ScaleType.Crop
+	Av.Active = false
+	Av.ZIndex = 16
+	Av.Parent = Pr
+	getOrCreateCorner(Av, UDim.new(1, 0))
+	pcall(function()
+		Av.Image = P:GetUserThumbnailAsync(L.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size420x420)
+	end)
+
+	local uT = Instance.new("TextLabel")
+	uT.Size = UDim2.new(1, -86, 0, 36)
+	uT.Position = UDim2.new(0, 78, 0, 12)
+	uT.RichText = true
+	uT.Text = "<font color='rgb(215,240,228)'><i>Welcome Executive,</i></font>\n<font color='rgb(" .. toRgbStr(currentThemeColor) .. ")'><b>" .. L.Name .. "</b></font>"
+	uT.Font = Enum.Font.GothamBold
+	uT.TextSize = 12
+	uT.BackgroundTransparency = 1
+	uT.TextXAlignment = Enum.TextXAlignment.Center
+	uT.TextYAlignment = Enum.TextYAlignment.Center
+	uT.Active = false
+	uT.ZIndex = 16
+	uT.Parent = Pr
+	applyReadableTextStyle(uT)
+	attachGradient360(uT, 3.5)
+	registerThemeText(uT, function(_, hex)
+		return "<font color='rgb(215,240,228)'><i>Welcome Executive,</i></font>\n<font color='rgb(" .. hex .. ")'><b>" .. L.Name .. "</b></font>"
+	end)
+
+	local liveTime = Instance.new("TextLabel")
+	liveTime.Size = UDim2.new(1, -86, 0, 24)
+	liveTime.Position = UDim2.new(0, 78, 0, 54)
+	liveTime.RichText = true
+	liveTime.Text = "<font color='rgb(" .. toRgbStr(currentThemeColor) .. ")'><b>LOCAL TIME:</b> --:--:--</font>"
+	liveTime.Font = Enum.Font.GothamBold
+	liveTime.TextSize = 11
+	liveTime.BackgroundTransparency = 1
+	liveTime.TextXAlignment = Enum.TextXAlignment.Center
+	liveTime.TextYAlignment = Enum.TextYAlignment.Center
+	liveTime.Active = false
+	liveTime.ZIndex = 16
+	liveTime.Parent = Pr
+	applyReadableTextStyle(liveTime)
+	attachGradient360(liveTime, 3.5)
+
+	local function refreshLiveTimeText()
+		pcall(function()
+			local LT = os.date("*t")
+			liveTime.Text = string.format("<font color='rgb(%s)'><b>LOCAL TIME:</b> %02d:%02d:%02d</font>", toRgbStr(currentThemeColor), LT.hour, LT.min, LT.sec)
+		end)
+	end
+	registerThemeText(liveTime, function()
+		refreshLiveTimeText()
+		return liveTime.Text
+	end)
+
+	task.spawn(function()
+		while task.wait(0.5) do
+			if not SG.Parent then break end
+			refreshLiveTimeText()
+		end
+	end)
+
+	local sInfo = Instance.new("Frame")
+	sInfo.LayoutOrder = 2
+	sInfo.Size = UDim2.new(0.95, 0, 0, 62)
+	sInfo.BackgroundColor3 = Color3.fromRGB(14, 24, 19)
+	sInfo.BackgroundTransparency = 0.18
+	sInfo.ZIndex = 15
+	sInfo.Parent = hP
+	getOrCreateCorner(sInfo, UDim.new(0, 8))
+	addLuxuryColorFrame(sInfo, 3, 0.72, 5)
+	registerResponsiveFrame(sInfo, 0.18)
+
+	local siStroke = Instance.new("UIStroke")
+	siStroke.Thickness = 1
+	siStroke.Transparency = 0.6
+	siStroke.Color = currentThemeColor
+	siStroke.Parent = sInfo
+	table.insert(themeStrokes, siStroke)
+	attachGradient360(siStroke, 3.2)
+
+	local siLbl = Instance.new("TextLabel")
+	siLbl.Size = UDim2.new(1, 0, 1, 0)
+	siLbl.Position = UDim2.new(0, 0, 0, 0)
+	siLbl.BackgroundTransparency = 1
+	siLbl.RichText = true
+	siLbl.Text = "<font color='rgb(" .. toRgbStr(currentThemeColor) .. ")'><b>PLACE ID:</b></font> <font color='rgb(220,245,232)'>" .. game.PlaceId .. "</font>\n<font color='rgb(" .. toRgbStr(currentThemeColor) .. ")'><b>PLAYERS:</b></font> <font color='rgb(220,245,232)'>" .. #P:GetPlayers() .. " / " .. P.MaxPlayers .. "</font>"
+	siLbl.Font = Enum.Font.GothamBold
+	siLbl.TextSize = 11
+	siLbl.TextXAlignment = Enum.TextXAlignment.Center
+	siLbl.TextYAlignment = Enum.TextYAlignment.Center
+	siLbl.Active = false
+	siLbl.ZIndex = 16
+	siLbl.Parent = sInfo
+	applyReadableTextStyle(siLbl)
+	attachGradient360(siLbl, 3.6)
+	registerThemeText(siLbl, function(_, hex)
+		return "<font color='rgb(" .. hex .. ")'><b>PLACE ID:</b></font> <font color='rgb(220,245,232)'>" .. game.PlaceId .. "</font>\n<font color='rgb(" .. hex .. ")'><b>PLAYERS:</b></font> <font color='rgb(220,245,232)'>" .. #P:GetPlayers() .. " / " .. P.MaxPlayers .. "</font>"
+	end)
+
+	sBt(hP, "COPY DISCORD LINK", function()
+		if setclipboard then
+			setclipboard("https://discord.gg/cWcbAskEt")
+			ShowNotif("Copy Info", "Discord Link Copied!")
+		else
+			ShowNotif("Info", "https://discord.gg/cWcbAskEt")
+		end
+	end)
+
+	for idx, ruleText in ipairs({
+		"Script jangan diperjualbelikan!",
+		"Respect All Members.",
+		"Stay Loyal with RLX HUB.",
+		"Warm regards - Developer by AnjaszRelaxz."
+	}) do
+		local row = Instance.new("Frame")
+		row.LayoutOrder = idx
+		row.Size = UDim2.new(0.95, 0, 0, 32)
+		row.BackgroundColor3 = Color3.fromRGB(14, 24, 19)
+		row.BackgroundTransparency = 0.18
+		row.ZIndex = 15
+		row.Parent = rP
+		getOrCreateCorner(row, UDim.new(0, 6))
+		addLuxuryColorFrame(row, 3, 0.65, 5)
+		registerResponsiveFrame(row, 0.18)
+
+		local rStroke = Instance.new("UIStroke")
+		rStroke.Thickness = 1
+		rStroke.Transparency = 0.6
+		rStroke.Color = currentThemeColor
+		rStroke.Parent = row
+		table.insert(themeStrokes, rStroke)
+		attachGradient360(rStroke, 3.2)
+
+		local l = Instance.new("TextLabel")
+		l.Size = UDim2.new(1, 0, 1, 0)
+		l.Position = UDim2.new(0, 0, 0, 0)
+		l.RichText = true
+		l.Text = "<font color='rgb(" .. toRgbStr(currentThemeColor) .. ")'><b>◆</b></font>  <font color='rgb(255,255,255)'><b>" .. ruleText .. "</b></font>"
+		l.Font = Enum.Font.GothamBold
+		l.TextSize = 11
+		l.BackgroundTransparency = 1
+		l.TextXAlignment = Enum.TextXAlignment.Center
+		l.TextYAlignment = Enum.TextYAlignment.Center
+		l.Active = false
+		l.ZIndex = 16
+		l.Parent = row
+		applyReadableTextStyle(l)
+		attachGradient360(l, 3.6)
+		registerThemeText(l, function(_, hex)
+			return "<font color='rgb(" .. hex .. ")'><b>◆</b></font>  <font color='rgb(255,255,255)'><b>" .. ruleText .. "</b></font>"
+		end)
+	end
+
+	local sB = Instance.new("TextBox")
+	sB.LayoutOrder = 0
+	sB.Size = UDim2.new(0.95, 0, 0, 34)
+	sB.BackgroundColor3 = Color3.fromRGB(10, 18, 14)
+	sB.BackgroundTransparency = 0.18
+	sB.PlaceholderText = "Cari script di sini..."
+	sB.Text = ""
+	sB.TextXAlignment = Enum.TextXAlignment.Center
+	sB.Font = Enum.Font.GothamMedium
+	sB.TextSize = 11
+	sB.TextColor3 = Color3.fromRGB(255, 255, 255)
+	sB.PlaceholderColor3 = Color3.fromRGB(155, 190, 172)
+	sB.ZIndex = 16
+	sB.Parent = mP
+	getOrCreateCorner(sB, UDim.new(0, 6))
+
+	local sbStroke = Instance.new("UIStroke")
+	sbStroke.Thickness = 1
+	sbStroke.Transparency = 0.55
+	sbStroke.Color = currentThemeColor
+	sbStroke.Parent = sB
+	table.insert(themeStrokes, sbStroke)
+	attachGradient360(sbStroke, 3.0)
+
+	local sBts = {}
+	local function aBt(t, u)
+		local b, _ = sBt(mP, t, function()
+			ShowNotif("Executing", tostring(t) .. " Loaded!")
+			sL(u)
+		end)
+		table.insert(sBts, { Instance = b, SearchName = string.lower(t) })
+	end
+
+	sB:GetPropertyChangedSignal("Text"):Connect(function()
+		local sT = string.lower(sB.Text)
+		for _, d in pairs(sBts) do
+			d.Instance.Visible = (sT == "" or string.find(d.SearchName, sT, 1, true) ~= nil)
+		end
+	end)
+
+	aBt("KORN HUB (LT2)", "https://raw.githubusercontent.com/DevKron/Kron_Hub/refs/heads/main/version_1.0")
+	aBt("BUTTER HUB (LT2)", "https://raw.githubusercontent.com/kode-sec/Butter/refs/heads/main/main.lua")
+	aBt("INVISIBLE", "https://raw.githubusercontent.com/g4247921-cmd/RLX-HUB/refs/heads/main/inivisble")
+	aBt("DARK HUB (LT2)", "https://raw.githubusercontent.com/darkxwin/darkxsourcethinkyoutousedarkx/main/darkx")
+	aBt("CAR FLY", "https://rawscripts.net/raw/Universal-Script-Car-fly-mobile-33376")
+	aBt("FLING TROLL", "https://raw.githubusercontent.com/g4247921-cmd/RELAX/refs/heads/main/FLING%20UPDATE")
+	aBt("TROLL HUB", "https://raw.githubusercontent.com/yofriendfromschool1/Sky-Hub/main/FE%20Trolling%20GUI.luau")
+	aBt("FREECAM", "https://raw.githubusercontent.com/g4247921-cmd/Freecam-rlx/refs/heads/main/Freecam")
+	aBt("TELEPORT PLAYER", "https://raw.githubusercontent.com/g4247921-cmd/MasterRLX-/refs/heads/main/TeleportPlayer")
+	aBt("MUSIK YT PLAYER", "https://raw.githubusercontent.com/Dan41/Roblox-Scripts/refs/heads/main/Youtube%20Music%20Player/YoutubeMusicPlayer.lua")
+	aBt("SC FLY", "https://pastebin.com/raw/MsL78SwX")
+	aBt("ALL DANCE/EMOTE", "https://raw.githubusercontent.com/7yd7/Hub/refs/heads/Branch/GUIS/Emotes.lua")
+end)
+
+-- ====================================================================
+-- 4. MUSIC TAB (DENGAN LOOP CURRENT TRACK)
+-- ====================================================================
+safeRun("MusicTab", function()
+	local musicSound = Instance.new("Sound")
+	musicSound.Name = "RLX_MusicPlayer"
+	musicSound.Looped = false
+	musicSound.Volume = 0.6
+	musicSound.Parent = SG
+
+	local MUSIC_TRACKS = {
+		{ title = "DJ ANJAS | Akon - Beautiful", id = "rbxassetid://74697089658924" },
+		{ title = "DJ ANJAS | Rock That Body", id = "rbxassetid://101783565447343" },
+		{ title = "DJ ANJAS | BTS - Dynamite", id = "rbxassetid://126733347232402" },
+		{ title = "DJ ANJAS | BTS - Boy With Luv", id = "rbxassetid://107125033696959" },
+		{ title = "DJ ANJAS | Shut Up and Dance", id = "rbxassetid://94450370916048" },
+		{ title = "DJ ANJAS | Clean Bandit - Solo", id = "rbxassetid://114687544788686" },
+		{ title = "DJ ANJAS | Bruno Mars - Risk It All", id = "rbxassetid://102154690459052" },
+		{ title = "DJ ANJAS | Don Omar - Danza Kuduro", id = "rbxassetid://79329282818777" },
+		{ title = "DJ ANJAS | LMFAO - Party Rock Anthem", id = "rbxassetid://135323108113730" },
+		{ title = "DJ ANJAS | The Weeknd - I Feel It Coming", id = "rbxassetid://77961834558250" },
+		{ title = "DJ ANJAS | Justin Bieber - Baby", id = "rbxassetid://90800199937121" },
+		{ title = "DJ ANJAS | DJ Tabola Bale", id = "rbxassetid://104207837699519" },
+		{ title = "DJ ANJAS | Funkot Tung Tung Sahur", id = "rbxassetid://70860648654984" },
+	}
+
+	local musicQueue = {}
+	local random24hEnabled = false
+	local loopCurrentTrack = false
+	local musicPaused = false
+	local currentTrackIndex = 1
+	local currentPlayingTitle = MUSIC_TRACKS[1].title
+	local customTrackId = ""
+
+	local nowPlayingCard = Instance.new("Frame")
+	nowPlayingCard.LayoutOrder = 0
+	nowPlayingCard.Size = UDim2.new(0.95, 0, 0, 54)
+	nowPlayingCard.BackgroundColor3 = Color3.fromRGB(14, 24, 19)
+	nowPlayingCard.BackgroundTransparency = 0.18
+	nowPlayingCard.ZIndex = 15
+	nowPlayingCard.Parent = muP
+	getOrCreateCorner(nowPlayingCard, UDim.new(0, 6))
+	addLuxuryColorFrame(nowPlayingCard, 3, 0.72, 5)
+	registerResponsiveFrame(nowPlayingCard, 0.18)
+
+	local npStroke = Instance.new("UIStroke")
+	npStroke.Thickness = 1
+	npStroke.Transparency = 0.6
+	npStroke.Color = currentThemeColor
+	npStroke.Parent = nowPlayingCard
+	table.insert(themeStrokes, npStroke)
+	attachGradient360(npStroke, 3.2)
+
+	local nowPlayingLbl = Instance.new("TextLabel")
+	nowPlayingLbl.Size = UDim2.new(1, 0, 0, 20)
+	nowPlayingLbl.Position = UDim2.new(0, 0, 0, 5)
+	nowPlayingLbl.BackgroundTransparency = 1
+	nowPlayingLbl.Text = "NOW PLAYING: " .. currentPlayingTitle
+	nowPlayingLbl.TextColor3 = currentThemeColor
+	nowPlayingLbl.Font = Enum.Font.GothamBold
+	nowPlayingLbl.TextSize = 10
+	nowPlayingLbl.TextXAlignment = Enum.TextXAlignment.Center
+	nowPlayingLbl.TextYAlignment = Enum.TextYAlignment.Center
+	nowPlayingLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	nowPlayingLbl.Active = false
+	nowPlayingLbl.ZIndex = 16
+	nowPlayingLbl.Parent = nowPlayingCard
+	applyReadableTextStyle(nowPlayingLbl)
+	attachGradient360(nowPlayingLbl, 3.5)
+	registerThemeText(nowPlayingLbl, function(col)
+		nowPlayingLbl.TextColor3 = col
+		return "NOW PLAYING: " .. currentPlayingTitle
+	end)
+
+	local musicTimeLbl = Instance.new("TextLabel")
+	musicTimeLbl.Size = UDim2.new(1, 0, 0, 20)
+	musicTimeLbl.Position = UDim2.new(0, 0, 0, 27)
+	musicTimeLbl.BackgroundTransparency = 1
+	musicTimeLbl.Text = "TIME: 00:00 / 00:00  |  Q: 0  |  STATUS: STOPPED"
+	musicTimeLbl.Font = Enum.Font.GothamMedium
+	musicTimeLbl.TextSize = 9
+	musicTimeLbl.TextXAlignment = Enum.TextXAlignment.Center
+	musicTimeLbl.TextYAlignment = Enum.TextYAlignment.Center
+	musicTimeLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	musicTimeLbl.Active = false
+	musicTimeLbl.ZIndex = 16
+	musicTimeLbl.Parent = nowPlayingCard
+	applyReadableTextStyle(musicTimeLbl)
+
+	local function getMusicStatusText()
+		if musicPaused then return "PAUSED"
+		elseif musicSound.IsPlaying then return "PLAYING" end
+		return "STOPPED"
+	end
+
+	local function refreshMusicTimeAndStatus()
+		musicTimeLbl.Text = string.format(
+			"TIME: %s / %s  |  Q: %d  |  STATUS: %s",
+			formatTimeMMSS(musicSound.TimePosition or 0),
+			formatTimeMMSS(musicSound.TimeLength or 0),
+			#musicQueue,
+			getMusicStatusText()
+		)
+	end
+
+	local function playTrack(soundId, title, idx)
+		local norm = normalizeAssetId(soundId)
+		if norm == "" then ShowNotif("Music", "Sound ID tidak valid"); return end
+		if type(idx) == "number" and MUSIC_TRACKS[idx] then
+			currentTrackIndex = idx
+			customTrackId = ""
+		end
+		musicPaused = false
+		currentPlayingTitle = tostring(title or norm)
+		nowPlayingLbl.Text = "NOW PLAYING: " .. currentPlayingTitle
+		refreshMusicTimeAndStatus()
+		pcall(function()
+			musicSound:Stop()
+			musicSound.SoundId = norm
+			musicSound.TimePosition = 0
+			musicSound:Play()
+		end)
+		ShowNotif("Music", currentPlayingTitle)
+	end
+
+	local function playByIndex(idx)
+		if #MUSIC_TRACKS == 0 then return end
+		local safeIdx = ((idx - 1) % #MUSIC_TRACKS) + 1
+		local tr = MUSIC_TRACKS[safeIdx]
+		playTrack(tr.id, tr.title, safeIdx)
+	end
+
+	local function pickRandomIndex()
+		if #MUSIC_TRACKS <= 1 then return 1 end
+		local pick = math.random(1, #MUSIC_TRACKS)
+		if pick == currentTrackIndex then pick = (pick % #MUSIC_TRACKS) + 1 end
+		return pick
+	end
+
+	local function advanceTrack(isAutoEnded)
+		if isAutoEnded and loopCurrentTrack and musicSound.SoundId ~= "" then
+			pcall(function()
+				musicSound.TimePosition = 0
+				musicSound:Play()
+			end)
+			refreshMusicTimeAndStatus()
+			return
+		end
+		if #musicQueue > 0 then
+			local nextItem = table.remove(musicQueue, 1)
+			customTrackId = nextItem.id
+			playTrack(nextItem.id, nextItem.title, nil)
+			return
+		end
+		if random24hEnabled then playByIndex(pickRandomIndex()); return end
+		if isAutoEnded then
+			musicPaused = false
+			pcall(function() musicSound:Stop() end)
+			refreshMusicTimeAndStatus()
+			return
+		end
+		playByIndex((currentTrackIndex % #MUSIC_TRACKS) + 1)
+	end
+
+	task.spawn(function()
+		while task.wait(0.4) do
+			if not SG.Parent then break end
+			if M.Visible or musicSound.IsPlaying or musicPaused then
+				refreshMusicTimeAndStatus()
+			end
+		end
+	end)
+
+	sBt(muP, "Play Music", function()
+		if musicPaused and musicSound.SoundId ~= "" then
+			musicPaused = false
+			pcall(function() musicSound:Resume() end)
+			refreshMusicTimeAndStatus()
+			return
+		end
+		if customTrackId ~= "" then playTrack(customTrackId, currentPlayingTitle, nil)
+		elseif #musicQueue > 0 then advanceTrack(false)
+		else playByIndex(currentTrackIndex) end
+	end)
+
+	sBt(muP, "Pause / Resume Music", function(_, lbl)
+		if musicSound.IsPlaying then
+			musicPaused = true
+			pcall(function() musicSound:Pause() end)
+			lbl.Text = "<font color='rgb(255,255,255)'><b>Pause / Resume Music (PAUSED)</b></font>"
+		elseif musicPaused then
+			musicPaused = false
+			pcall(function() musicSound:Resume() end)
+			lbl.Text = "<font color='rgb(255,255,255)'><b>Pause / Resume Music (PLAYING)</b></font>"
+		end
+		refreshMusicTimeAndStatus()
+	end)
+
+	sBt(muP, "Stop Music", function()
+		musicPaused = false
+		pcall(function() musicSound:Stop(); musicSound.TimePosition = 0 end)
+		refreshMusicTimeAndStatus()
+	end)
+
+	sBt(muP, "Skip / Next Track", function() advanceTrack(false) end)
+
+	sBt(muP, "Loop Current Track: OFF", function(_, lbl)
+		loopCurrentTrack = not loopCurrentTrack
+		lbl.Text = "<font color='rgb(255,255,255)'><b>Loop Current Track: " .. (loopCurrentTrack and "ON" or "OFF") .. "</b></font>"
+	end)
+
+	sBt(muP, "24H Random Music: OFF", function(_, lbl)
+		random24hEnabled = not random24hEnabled
+		lbl.Text = "<font color='rgb(255,255,255)'><b>24H Random Music: " .. (random24hEnabled and "ON" or "OFF") .. "</b></font>"
+		if random24hEnabled and not musicSound.IsPlaying and not musicPaused then
+			playByIndex(pickRandomIndex())
+		end
+	end)
+
+	sBt(muP, "Clear Queue", function()
+		musicQueue = {}
+		refreshMusicTimeAndStatus()
+	end)
+
+	cSl(muP, "Music Volume (%)", 0, 100, 60, function(v)
+		pcall(function() musicSound.Volume = v / 100 end)
+	end, "%")
+
+	local customSoundBox = Instance.new("TextBox")
+	customSoundBox.LayoutOrder = 99
+	customSoundBox.Size = UDim2.new(0.95, 0, 0, 34)
+	customSoundBox.BackgroundColor3 = Color3.fromRGB(10, 18, 14)
+	customSoundBox.BackgroundTransparency = 0.18
+	customSoundBox.PlaceholderText = "Masukkan Sound ID lagu bebas..."
+	customSoundBox.Text = ""
+	customSoundBox.TextXAlignment = Enum.TextXAlignment.Center
+	customSoundBox.Font = Enum.Font.GothamMedium
+	customSoundBox.TextSize = 10
+	customSoundBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+	customSoundBox.PlaceholderColor3 = Color3.fromRGB(155, 190, 172)
+	customSoundBox.ZIndex = 16
+	customSoundBox.Parent = muP
+	getOrCreateCorner(customSoundBox, UDim.new(0, 6))
+
+	local csStroke = Instance.new("UIStroke")
+	csStroke.Thickness = 1
+	csStroke.Transparency = 0.55
+	csStroke.Color = currentThemeColor
+	csStroke.Parent = customSoundBox
+	table.insert(themeStrokes, csStroke)
+	attachGradient360(csStroke, 3.0)
+
+	sBt(muP, "Setel Sound ID Bebas", function()
+		local norm = normalizeAssetId(customSoundBox.Text)
+		if norm == "" then ShowNotif("Music", "Masukkan Sound ID dulu"); return end
+		customTrackId = norm
+		playTrack(norm, "DJ ANJAS | Custom (" .. norm .. ")", nil)
+	end)
+
+	musicSound.Ended:Connect(function() advanceTrack(true) end)
+
+	for idx, tr in ipairs(MUSIC_TRACKS) do
+		sBt(muP, tr.title, function()
+			playByIndex(idx)
+		end)
+	end
+end)
+
+-- ====================================================================
+-- 5..12. PLAYER, LIGHTING, CINEMATIC, VISUAL, PARTICLES, BG & BTN IMG, TOOLS, THEMES
+-- ====================================================================
+safeRun("CompleteFeatureTabs", function()
+	-- PLAYER
+	local _WS, _JP, Nc, aFling, infJumpActive, bhopActive = 16, 50, false, false, false, false
+	local function applyMovement()
+		local hum = L.Character and L.Character:FindFirstChildOfClass("Humanoid")
+		if hum and hum.Health > 0 then hum.WalkSpeed = _WS; hum.UseJumpPower = true; hum.JumpPower = _JP end
+	end
+	R.Heartbeat:Connect(function()
+		local hum = L.Character and L.Character:FindFirstChildOfClass("Humanoid")
+		local hrp = L.Character and L.Character:FindFirstChild("HumanoidRootPart")
+		if hum and hum.Health > 0 then
+			if hum.WalkSpeed ~= _WS then hum.WalkSpeed = _WS end
+			if hum.JumpPower ~= _JP then hum.UseJumpPower = true; hum.JumpPower = _JP end
+			if bhopActive and hum.FloorMaterial ~= Enum.Material.Air then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+		end
+		if aFling and hrp then
+			if hrp.AssemblyLinearVelocity.Magnitude > 45 then hrp.AssemblyLinearVelocity = Vector3.zero end
+			if hrp.AssemblyAngularVelocity.Magnitude > 45 then hrp.AssemblyAngularVelocity = Vector3.zero end
+		end
+	end)
+	U.JumpRequest:Connect(function()
+		if infJumpActive and L.Character then
+			local hum = L.Character:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+		end
+	end)
+	R.Stepped:Connect(function()
+		if Nc and L.Character then
+			pcall(function()
+				for _, part in ipairs(L.Character:GetDescendants()) do
+					if part:IsA("BasePart") then part.CanCollide = false end
+				end
+			end)
+		end
+	end)
+	cSl(pP, "WalkSpeed", 16, 120, 16, function(v) _WS = v; applyMovement() end)
+	cSl(pP, "JumpPower", 50, 200, 50, function(v) _JP = v; applyMovement() end)
+	sBt(pP, "Noclip: OFF", function(_, lbl) Nc = not Nc; lbl.Text = "<font color='rgb(255,255,255)'><b>Noclip: " .. (Nc and "ON" or "OFF") .. "</b></font>" end)
+	sBt(pP, "Anti-Fling: OFF", function(_, lbl) aFling = not aFling; lbl.Text = "<font color='rgb(255,255,255)'><b>Anti-Fling: " .. (aFling and "ON" or "OFF") .. "</b></font>" end)
+	sBt(pP, "Infinite Jump: OFF", function(_, lbl) infJumpActive = not infJumpActive; lbl.Text = "<font color='rgb(255,255,255)'><b>Infinite Jump: " .. (infJumpActive and "ON" or "OFF") .. "</b></font>" end)
+	sBt(pP, "Auto Bunny Hop: OFF", function(_, lbl) bhopActive = not bhopActive; lbl.Text = "<font color='rgb(255,255,255)'><b>Auto Bunny Hop: " .. (bhopActive and "ON" or "OFF") .. "</b></font>" end)
+
+	-- LIGHTING
+	local timeConnection = nil
+	local function forceLockTime(targetClockTime)
+		if timeConnection then timeConnection:Disconnect(); timeConnection = nil end
+		pcall(function() Ltg.ClockTime = targetClockTime end)
+		timeConnection = R.RenderStepped:Connect(function()
+			pcall(function()
+				if math.abs(Ltg.ClockTime - targetClockTime) > 0.01 then Ltg.ClockTime = targetClockTime end
+			end)
+		end)
+	end
+	sBt(lP, "Morning / Pagi", function() forceLockTime(6); ShowNotif("Lighting", "Morning (06:00)") end)
+	sBt(lP, "Day / Siang", function() forceLockTime(12); ShowNotif("Lighting", "Day (12:00)") end)
+	sBt(lP, "Sunset / Sore", function() forceLockTime(17.5); ShowNotif("Lighting", "Sunset (17:30)") end)
+	sBt(lP, "Night / Malam", function() forceLockTime(0); ShowNotif("Lighting", "Night (00:00)") end)
+	sBt(lP, "Fullbright Mode", function()
+		if timeConnection then timeConnection:Disconnect(); timeConnection = nil end
+		Ltg.Brightness = 2; Ltg.ClockTime = 14; Ltg.FogEnd = 100000; Ltg.GlobalShadows = false
+		ShowNotif("Lighting", "Fullbright Activated!")
+	end)
+
+	-- CINEMATIC
+	local cinActive, cinConn, cinSpeed, cinMode = false, nil, 1, "Orbit"
+	local function stopCinematic()
+		cinActive = false
+		if cinConn then cinConn:Disconnect(); cinConn = nil end
+		pcall(function()
+			local cam = getCam()
+			if cam then
+				cam.CameraType = Enum.CameraType.Custom
+				if L.Character and L.Character:FindFirstChildOfClass("Humanoid") then
+					cam.CameraSubject = L.Character:FindFirstChildOfClass("Humanoid")
+				end
+			end
+		end)
+		ShowNotif("Cinematic", "Cinematic Stopped!")
+	end
+	local function playCinematic()
+		stopCinematic()
+		cinActive = true
+		local char = L.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if not hrp then ShowNotif("Error", "Character not found!"); return end
+		pcall(function() local cam = getCam(); if cam then cam.CameraType = Enum.CameraType.Scriptable end end)
+		local angle, distance, height = 0, 15, 5
+		ShowNotif("Cinematic", "Playing: " .. cinMode)
+		cinConn = R.RenderStepped:Connect(function(dt)
+			local cam = getCam()
+			if not cinActive or not hrp or not hrp.Parent or not cam then stopCinematic(); return end
+			angle = angle + (dt * cinSpeed * 0.8)
+			if cinMode == "Orbit" then
+				cam.CFrame = CFrame.new(hrp.Position + Vector3.new(math.cos(angle) * distance, height, math.sin(angle) * distance), hrp.Position + Vector3.new(0, 2, 0))
+			elseif cinMode == "Zoom In/Out" then
+				cam.CFrame = CFrame.new(hrp.Position + Vector3.new(0, height, 8 + math.sin(angle) * 12), hrp.Position + Vector3.new(0, 2, 0))
+			elseif cinMode == "Pan Horizontal" then
+				cam.CFrame = CFrame.new(hrp.Position + Vector3.new(math.sin(angle) * 20, height, 15), hrp.Position + Vector3.new(0, 2, 0))
+			elseif cinMode == "Spiral Flythrough" then
+				local rSp = math.clamp(22 - (math.sin(angle) * 8), 6, 28)
+				cam.CFrame = CFrame.new(hrp.Position + Vector3.new(math.cos(angle) * rSp, height + math.sin(angle * 2) * 4, math.sin(angle) * rSp), hrp.Position)
+			elseif cinMode == "Low Angle Track" then
+				cam.CFrame = CFrame.new(hrp.Position + Vector3.new(math.cos(angle) * 12, 1.2, math.sin(angle) * 12), hrp.Position + Vector3.new(0, 3, 0))
+			elseif cinMode == "Birds Eye View" then
+				cam.CFrame = CFrame.new(hrp.Position + Vector3.new(math.cos(angle) * 8, 30, math.sin(angle) * 8), hrp.Position)
+			elseif cinMode == "Dramatic Slow Pan" then
+				cam.CFrame = CFrame.new(hrp.Position + Vector3.new(math.cos(angle * 0.3) * 18, 3 + math.sin(angle * 0.3) * 2, math.sin(angle * 0.3) * 18), hrp.Position + Vector3.new(0, 1.5, 0))
+			elseif cinMode == "Target Lock Focus" then
+				local fDist = 6 + math.cos(angle * 1.5) * 3
+				cam.CFrame = CFrame.new(hrp.Position + Vector3.new(math.sin(angle) * fDist, 2.5, math.cos(angle) * fDist), hrp.Position + Vector3.new(0, 2.5, 0))
+			end
+		end)
+	end
+	for _, modeName in ipairs({ "Orbit", "Zoom In/Out", "Pan Horizontal", "Spiral Flythrough", "Low Angle Track", "Birds Eye View", "Dramatic Slow Pan", "Target Lock Focus" }) do
+		sBt(cP, "Mode: " .. modeName, function()
+			cinMode = modeName
+			ShowNotif("Cinematic", "Selected: " .. modeName)
+			if cinActive then playCinematic() end
+		end)
+	end
+	cSl(cP, "Cinematic Speed", 1, 10, 1, function(v) cinSpeed = v end)
+	sBt(cP, "PLAY CINEMATIC", playCinematic)
+	sBt(cP, "STOP CINEMATIC", stopCinematic)
+
+	-- VISUAL
+	local function resetVisuals()
+		for _, child in pairs(Ltg:GetChildren()) do
+			if string.find(child.Name, "RLX_") then pcall(function() child:Destroy() end) end
+		end
+		if SG:FindFirstChild("RLX_CinemaBarsContainer") then pcall(function() SG.RLX_CinemaBarsContainer:Destroy() end) end
+		ShowNotif("Visual Screen", "Visual Reset to Normal!")
+	end
+	local function getOrCreateCC()
+		local cc = Ltg:FindFirstChild("RLX_ColorCorrection") or Instance.new("ColorCorrectionEffect", Ltg)
+		cc.Name = "RLX_ColorCorrection"
+		return cc
+	end
+	local function getOrCreateBloom()
+		local b = Ltg:FindFirstChild("RLX_Bloom") or Instance.new("BloomEffect", Ltg)
+		b.Name = "RLX_Bloom"
+		return b
+	end
+	sBt(vP, "HD Realistic / Ultra Graphics", function()
+		resetVisuals()
+		local cc = getOrCreateCC(); cc.Brightness = 0.05; cc.Contrast = 0.25; cc.Saturation = 0.35; cc.TintColor = Color3.fromRGB(255, 248, 235)
+		local bloom = getOrCreateBloom(); bloom.Intensity = 0.6; bloom.Size = 24; bloom.Threshold = 0.8
+		ShowNotif("Visual Screen", "HD Realistic Applied!")
+	end)
+	sBt(vP, "Cinematic Movie Lens", function()
+		resetVisuals()
+		local cc = getOrCreateCC(); cc.Brightness = -0.02; cc.Contrast = 0.3; cc.Saturation = -0.15; cc.TintColor = Color3.fromRGB(250, 240, 220)
+		local container = Instance.new("Frame", SG); container.Name = "RLX_CinemaBarsContainer"; container.Size = UDim2.new(1, 0, 1, 0); container.BackgroundTransparency = 1; container.ZIndex = 9999
+		local topBar = Instance.new("Frame", container); topBar.Size = UDim2.new(1, 0, 0, 50); topBar.BackgroundColor3 = Color3.new(0, 0, 0); topBar.BorderSizePixel = 0
+		local bottomBar = Instance.new("Frame", container); bottomBar.Size = UDim2.new(1, 0, 0, 50); bottomBar.Position = UDim2.new(0, 0, 1, -50); bottomBar.BackgroundColor3 = Color3.new(0, 0, 0); bottomBar.BorderSizePixel = 0
+		ShowNotif("Visual Screen", "Cinematic Movie Lens Applied!")
+	end)
+	sBt(vP, "Black & White (Monochrome)", function()
+		resetVisuals()
+		local cc = getOrCreateCC(); cc.Brightness = 0; cc.Contrast = 0.4; cc.Saturation = -1; cc.TintColor = Color3.new(1, 1, 1)
+		ShowNotif("Visual Screen", "Black & White Applied!")
+	end)
+	sBt(vP, "Cyberpunk / Neon Vibe", function()
+		resetVisuals()
+		local cc = getOrCreateCC(); cc.Brightness = 0.02; cc.Contrast = 0.35; cc.Saturation = 0.5; cc.TintColor = Color3.fromRGB(230, 200, 255)
+		local bloom = getOrCreateBloom(); bloom.Intensity = 1.2; bloom.Size = 30; bloom.Threshold = 0.6
+		ShowNotif("Visual Screen", "Cyberpunk Neon Applied!")
+	end)
+	sBt(vP, "VHS / Vintage Classic", function()
+		resetVisuals()
+		local cc = getOrCreateCC(); cc.Brightness = 0.08; cc.Contrast = 0.15; cc.Saturation = -0.3; cc.TintColor = Color3.fromRGB(240, 230, 210)
+		ShowNotif("Visual Screen", "VHS Vintage Applied!")
+	end)
+	sBt(vP, "Reset Visual (Semula)", resetVisuals)
+
+	-- PARTICLES + AUTO RESPAWN EMITTER
+	local charEmitter = nil
+	local flashOverlay = Instance.new("Frame", M)
+	flashOverlay.Name = "LightningFlashOverlay"
+	flashOverlay.Size = UDim2.new(1, 0, 1, 0)
+	flashOverlay.BackgroundColor3 = Color3.fromRGB(225, 245, 255)
+	flashOverlay.BackgroundTransparency = 1
+	flashOverlay.BorderSizePixel = 0
+	flashOverlay.Active = false
+	flashOverlay.ZIndex = 13
+
+	task.spawn(function()
+		while task.wait(0.25) do
+			if not SG.Parent then break end
+			if lightningFlashEnabled and M.Visible and math.random() < 0.22 then
+				local tIn = TS:Create(flashOverlay, TweenInfo.new(0.06), { BackgroundTransparency = 0.42 })
+				tIn:Play(); tIn.Completed:Wait()
+				TS:Create(flashOverlay, TweenInfo.new(0.28), { BackgroundTransparency = 1 }):Play()
+			end
+		end
+	end)
+
+	local function clearCharEmitter()
+		if charEmitter then pcall(function() charEmitter:Destroy() end); charEmitter = nil end
+	end
+
+	local function attachCharacterEmitter(textureId, isLove)
+		clearCharEmitter()
+		local root = L.Character and (L.Character:FindFirstChild("HumanoidRootPart") or L.Character:FindFirstChildWhichIsA("BasePart"))
+		if not root then return end
+		local pe = Instance.new("ParticleEmitter", root)
+		pe.Name = "RLX_CharParticle"
+		if textureId and textureId ~= "" then
+			pe.Texture = textureId
+		end
+		pe.Color = isLove and ColorSequence.new(Color3.fromRGB(255, 110, 165), currentThemeColor) or ColorSequence.new(currentThemeColor, Color3.new(1, 1, 1))
+		pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.55), NumberSequenceKeypoint.new(1, 0) })
+		pe.Lifetime = NumberRange.new(1.1, 2.0)
+		pe.Rate = 18
+		pe.Speed = NumberRange.new(1.2, 3.2)
+		pe.RotSpeed = NumberRange.new(-70, 70)
+		pe.SpreadAngle = Vector2.new(360, 360)
+		charEmitter = pe
+	end
+
+	local function syncCharacterEmitterForActiveStyle()
+		if activeParticleStyle == "LeafDrift" then
+			attachCharacterEmitter(LEAF_PARTICLE_ASSET, false)
+		elseif activeParticleStyle == "LoveDrift" then
+			attachCharacterEmitter(LOVE_PARTICLE_ASSET, true)
+		elseif activeParticleStyle == "Custom ID" or activeParticleStyle == "Aura Ring" or activeParticleStyle == "Sparkle Dust" or activeParticleStyle == "Firefly Drift" then
+			attachCharacterEmitter(currentParticleTextureId, false)
+		else
+			clearCharEmitter()
+		end
+	end
+
+	L.CharacterAdded:Connect(function()
+		task.wait(0.35)
+		syncCharacterEmitterForActiveStyle()
+	end)
+
+	local function applyParticleStyle(styleName)
+		activeParticleStyle = styleName
+		clearCharEmitter()
+		if styleName == "None" then
+			lightningFlashEnabled = false
+			flashOverlay.BackgroundTransparency = 1
+			setFallMode("None")
+			ShowNotif("Particles", "All Particles OFF")
+			return
+		elseif styleName == "SnowOnly" then
+			setFallMode("Snow")
+			ShowNotif("Particles", "Smooth Snow Active")
+			return
+		elseif styleName == "RainDrift" then
+			setFallMode("Rain")
+			ShowNotif("Particles", "Rain Drift Active")
+			return
+		elseif styleName == "LeafDrift" then
+			setFallMode("Leaf")
+			attachCharacterEmitter(LEAF_PARTICLE_ASSET, false)
+			ShowNotif("Particles", "Daun Particle Active (5057182105)")
+			return
+		elseif styleName == "LoveDrift" then
+			setFallMode("Love")
+			attachCharacterEmitter(LOVE_PARTICLE_ASSET, true)
+			ShowNotif("Particles", "Love Particle Active (86448734575922)")
+			return
+		elseif styleName == "LightningFlash" then
+			lightningFlashEnabled = not lightningFlashEnabled
+			if not lightningFlashEnabled then flashOverlay.BackgroundTransparency = 1 end
+			ShowNotif("Particles", "Kilat / Petir Flash " .. (lightningFlashEnabled and "ON" or "OFF"))
+			return
+		end
+
+		setFallMode("Snow")
+		attachCharacterEmitter(currentParticleTextureId, false)
+		ShowNotif("Particles", "Style: " .. styleName)
+	end
+
+	sBt(ptP, "Particle: Smooth Snow", function() applyParticleStyle("SnowOnly") end)
+	sBt(ptP, "Particle: Rain Drift (Hujan)", function() applyParticleStyle("RainDrift") end)
+	sBt(ptP, "Particle: Daun (5057182105)", function() applyParticleStyle("LeafDrift") end)
+	sBt(ptP, "Particle: Love (86448734575922)", function() applyParticleStyle("LoveDrift") end)
+	sBt(ptP, "Particle: Kilat / Petir Flash", function() applyParticleStyle("LightningFlash") end)
+	sBt(ptP, "Particle: Aura Ring + Snow", function() applyParticleStyle("Aura Ring") end)
+	sBt(ptP, "Particle: Sparkle Dust + Snow", function() applyParticleStyle("Sparkle Dust") end)
+	sBt(ptP, "Particle: Firefly Drift + Snow", function() applyParticleStyle("Firefly Drift") end)
+	sBt(ptP, "Particle: All OFF", function() applyParticleStyle("None") end)
+
+	local customParticleInput = Instance.new("TextBox")
+	customParticleInput.LayoutOrder = 99
+	customParticleInput.Size = UDim2.new(0.95, 0, 0, 34)
+	customParticleInput.BackgroundColor3 = Color3.fromRGB(10, 18, 14)
+	customParticleInput.BackgroundTransparency = 0.18
+	customParticleInput.PlaceholderText = "Particle Texture Asset ID..."
+	customParticleInput.Text = ""
+	customParticleInput.TextXAlignment = Enum.TextXAlignment.Center
+	customParticleInput.Font = Enum.Font.GothamMedium
+	customParticleInput.TextSize = 10
+	customParticleInput.TextColor3 = Color3.fromRGB(255, 255, 255)
+	customParticleInput.PlaceholderColor3 = Color3.fromRGB(155, 190, 172)
+	customParticleInput.ZIndex = 16
+	customParticleInput.Parent = ptP
+	getOrCreateCorner(customParticleInput, UDim.new(0, 6))
+
+	sBt(ptP, "Apply Custom Particle ID", function()
+		local norm = normalizeAssetId(customParticleInput.Text)
+		if norm == "" then ShowNotif("Particles", "Masukkan Particle ID dulu"); return end
+		currentParticleTextureId = norm
+		applyParticleStyle("Custom ID")
+	end)
+
+	-- BG & BTN IMG + SMOOTH LIVE PREVIEW
+	local autoPrevCard = Instance.new("Frame")
+	autoPrevCard.LayoutOrder = 0
+	autoPrevCard.Size = UDim2.new(0.95, 0, 0, 84)
+	autoPrevCard.BackgroundColor3 = Color3.fromRGB(14, 24, 19)
+	autoPrevCard.BackgroundTransparency = 0.18
+	autoPrevCard.ZIndex = 15
+	autoPrevCard.Parent = uiImgP
+	getOrCreateCorner(autoPrevCard, UDim.new(0, 8))
+	addLuxuryColorFrame(autoPrevCard, 3, 0.75, 5)
+	registerResponsiveFrame(autoPrevCard, 0.18)
+
+	local apStroke = Instance.new("UIStroke")
+	apStroke.Thickness = 1
+	apStroke.Transparency = 0.6
+	apStroke.Color = currentThemeColor
+	apStroke.Parent = autoPrevCard
+	table.insert(themeStrokes, apStroke)
+	attachGradient360(apStroke, 3.2)
+
+	local autoPrevThumb = Instance.new("ImageLabel")
+	autoPrevThumb.Size = UDim2.new(0, 104, 0, 64)
+	autoPrevThumb.Position = UDim2.new(0, 14, 0.5, -32)
+	autoPrevThumb.BackgroundColor3 = Color3.fromRGB(22, 34, 28)
+	autoPrevThumb.Image = currentBgImage
+	autoPrevThumb.ImageColor3 = Color3.fromRGB(255, 255, 255)
+	autoPrevThumb.ImageTransparency = 0
+	autoPrevThumb.ScaleType = Enum.ScaleType.Fit
+	autoPrevThumb.Active = false
+	autoPrevThumb.ZIndex = 16
+	autoPrevThumb.Parent = autoPrevCard
+	getOrCreateCorner(autoPrevThumb, UDim.new(0, 6))
+
+	local autoPrevIdLbl = Instance.new("TextLabel")
+	autoPrevIdLbl.Size = UDim2.new(1, -126, 0, 18)
+	autoPrevIdLbl.Position = UDim2.new(0, 122, 0, 14)
+	autoPrevIdLbl.BackgroundTransparency = 1
+	autoPrevIdLbl.Text = "ID: " .. currentBgImage
+	autoPrevIdLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+	autoPrevIdLbl.Font = Enum.Font.GothamBold
+	autoPrevIdLbl.TextSize = 10
+	autoPrevIdLbl.TextXAlignment = Enum.TextXAlignment.Center
+	autoPrevIdLbl.TextYAlignment = Enum.TextYAlignment.Center
+	autoPrevIdLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	autoPrevIdLbl.Active = false
+	autoPrevIdLbl.ZIndex = 16
+	autoPrevIdLbl.Parent = autoPrevCard
+	applyReadableTextStyle(autoPrevIdLbl)
+
+	local autoPrevStatusLbl = Instance.new("TextLabel")
+	autoPrevStatusLbl.Size = UDim2.new(1, -126, 0, 18)
+	autoPrevStatusLbl.Position = UDim2.new(0, 122, 0, 38)
+	autoPrevStatusLbl.BackgroundTransparency = 1
+	autoPrevStatusLbl.Text = "LIVE PREVIEW: Ready"
+	autoPrevStatusLbl.TextColor3 = currentThemeColor
+	autoPrevStatusLbl.Font = Enum.Font.GothamBold
+	autoPrevStatusLbl.TextSize = 9
+	autoPrevStatusLbl.TextXAlignment = Enum.TextXAlignment.Center
+	autoPrevStatusLbl.TextYAlignment = Enum.TextYAlignment.Center
+	autoPrevStatusLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	autoPrevStatusLbl.Active = false
+	autoPrevStatusLbl.ZIndex = 16
+	autoPrevStatusLbl.Parent = autoPrevCard
+	applyReadableTextStyle(autoPrevStatusLbl)
+	registerThemeText(autoPrevStatusLbl, nil)
+
+	local previewToken = 0
+	local function applyPreviewAsset(normId, applyToMainBg, notifyLabel)
+		previewToken = previewToken + 1
+		local myToken = previewToken
+		if normId == "" then
+			autoPrevThumb.Image = ""
+			autoPrevThumb.ImageTransparency = 1
+			autoPrevIdLbl.Text = "ID: None"
+			autoPrevStatusLbl.Text = "LIVE PREVIEW: Kosong"
+			if applyToMainBg then
+				currentBgImage = ""
+				BgImg.Image = ""
+				BgImg.ImageTransparency = 1
+			end
+			if notifyLabel then ShowNotif("Preview", notifyLabel) end
+			return
+		end
+
+		autoPrevIdLbl.Text = "ID: " .. normId
+		autoPrevStatusLbl.Text = "LIVE PREVIEW: Syncing..."
+		autoPrevThumb.Image = normId
+		autoPrevThumb.ImageTransparency = 0
+
+		if applyToMainBg then
+			currentBgImage = normId
+			BgImg.Image = normId
+			BgImg.ImageTransparency = bgImageTransparencyPct / 100
+		end
+
+		task.spawn(function()
+			pcall(function()
+				CP:PreloadAsync({ autoPrevThumb, BgImg })
+			end)
+			for _ = 1, 8 do
+				task.wait(0.12)
+				if myToken ~= previewToken then return end
+				if autoPrevThumb.IsLoaded then
+					autoPrevStatusLbl.Text = "LIVE PREVIEW: Smooth Ready"
+					autoPrevStatusLbl.TextColor3 = Color3.fromRGB(110, 255, 175)
+					return
+				end
+			end
+			if myToken == previewToken then
+				autoPrevStatusLbl.Text = "LIVE PREVIEW: Cek ID / Asset"
+				autoPrevStatusLbl.TextColor3 = Color3.fromRGB(255, 195, 95)
+			end
+		end)
+
+		if notifyLabel then ShowNotif("Preview", notifyLabel) end
+	end
+	applyPreviewAsset(currentBgImage, true, nil)
+
+	cSl(uiImgP, "Frame Transparansi (%)", 0, 80, frameTransparencyPct, function(v)
+		frameTransparencyPct = v; applyResponsiveFrameTransparency()
+	end, "%")
+	cSl(uiImgP, "BG Image Transparansi (%)", 0, 90, bgImageTransparencyPct, function(v)
+		bgImageTransparencyPct = v; if currentBgImage ~= "" then BgImg.ImageTransparency = bgImageTransparencyPct / 100 end
+	end, "%")
+	for _, bgItem in ipairs(USER_BG_PRESETS) do
+		sBt(uiImgP, bgItem.name, function() applyPreviewAsset(bgItem.id, true, bgItem.name) end)
+	end
+
+	sBt(uiImgP, "Toggle Tab Image Motif: ON", function(_, lbl)
+		useTabImageBg = not useTabImageBg
+		for _, item in ipairs(styledTabImgLabels) do
+			if item.art then item.art.Visible = useTabImageBg end
+		end
+		lbl.Text = "<font color='rgb(255,255,255)'><b>Toggle Tab Image Motif: " .. (useTabImageBg and "ON" or "OFF") .. "</b></font>"
+	end)
+
+	local customBgInput = Instance.new("TextBox")
+	customBgInput.LayoutOrder = 99
+	customBgInput.Size = UDim2.new(0.95, 0, 0, 34)
+	customBgInput.BackgroundColor3 = Color3.fromRGB(10, 18, 14)
+	customBgInput.BackgroundTransparency = 0.18
+	customBgInput.PlaceholderText = "Ketik atau paste Asset ID gambar (Live Preview)..."
+	customBgInput.Text = ""
+	customBgInput.TextXAlignment = Enum.TextXAlignment.Center
+	customBgInput.Font = Enum.Font.GothamMedium
+	customBgInput.TextSize = 10
+	customBgInput.TextColor3 = Color3.fromRGB(255, 255, 255)
+	customBgInput.PlaceholderColor3 = Color3.fromRGB(155, 190, 172)
+	customBgInput.ZIndex = 16
+	customBgInput.Parent = uiImgP
+	getOrCreateCorner(customBgInput, UDim.new(0, 6))
+
+	customBgInput:GetPropertyChangedSignal("Text"):Connect(function()
+		local norm = normalizeAssetId(customBgInput.Text)
+		if norm ~= "" then
+			applyPreviewAsset(norm, true, nil)
+		else
+			autoPrevStatusLbl.Text = "LIVE PREVIEW: Menunggu ID valid"
+		end
+	end)
+	sBt(uiImgP, "Terapkan ID ke Background", function()
+		local norm = normalizeAssetId(customBgInput.Text)
+		if norm == "" then ShowNotif("Preview", "Masukkan Asset ID dulu"); return end
+		applyPreviewAsset(norm, true, "Applied " .. norm)
+	end)
+	sBt(uiImgP, "Clear Background", function()
+		customBgInput.Text = ""; applyPreviewAsset("", true, "Background Cleared")
+	end)
+
+	-- TOOLS
+	local antiAfkConn = nil
+	sBt(sToolsP, "Anti-AFK: OFF", function(_, lbl)
+		if not antiAfkConn then
+			antiAfkConn = L.Idled:Connect(function()
+				pcall(function()
+					VU:Button2Down(Vector2.zero, getCam() and getCam().CFrame or CFrame.new())
+					task.wait(1)
+					VU:Button2Up(Vector2.zero, getCam() and getCam().CFrame or CFrame.new())
+				end)
+			end)
+		else
+			antiAfkConn:Disconnect(); antiAfkConn = nil
+		end
+		lbl.Text = "<font color='rgb(255,255,255)'><b>Anti-AFK: " .. (antiAfkConn and "ON" or "OFF") .. "</b></font>"
+	end)
+	sBt(sToolsP, "Rejoin Server", function()
+		if #P:GetPlayers() <= 1 then TS_Svc:Teleport(game.PlaceId, L)
+		else TS_Svc:TeleportToPlaceInstance(game.PlaceId, game.JobId, L) end
+	end)
+	sBt(sToolsP, "Reset Hub Position (Center)", function()
+		resetMainHubPos()
+		ShowNotif("Tools", "Hub Position Centered!")
+	end)
+	sBt(sToolsP, "Snow Particles: ON", function(_, lbl)
+		if uiFallEnabled then setFallMode("None"); lbl.Text = "<font color='rgb(255,255,255)'><b>Snow Particles: OFF</b></font>"
+		else setFallMode("Snow"); lbl.Text = "<font color='rgb(255,255,255)'><b>Snow Particles: ON</b></font>" end
+	end)
+
+	-- THEMES
+	local THEME_PRESETS = {
+		{ name = "Emerald Luxury", main = Color3.fromRGB(0, 230, 118), active = Color3.fromRGB(16, 78, 48), hover = Color3.fromRGB(18, 62, 40) },
+		{ name = "Gold Executive", main = Color3.fromRGB(228, 185, 65), active = Color3.fromRGB(66, 52, 16), hover = Color3.fromRGB(54, 42, 14) },
+		{ name = "Cyan Neon", main = Color3.fromRGB(0, 225, 255), active = Color3.fromRGB(14, 62, 74), hover = Color3.fromRGB(16, 50, 60) },
+		{ name = "Royal Violet", main = Color3.fromRGB(168, 85, 247), active = Color3.fromRGB(52, 24, 82), hover = Color3.fromRGB(42, 20, 66) },
+		{ name = "Crimson Velvet", main = Color3.fromRGB(244, 63, 94), active = Color3.fromRGB(76, 18, 30), hover = Color3.fromRGB(60, 16, 26) },
+		{ name = "Sunset Amber", main = Color3.fromRGB(251, 146, 60), active = Color3.fromRGB(78, 42, 16), hover = Color3.fromRGB(62, 34, 14) },
+		{ name = "Sakura Rose", main = Color3.fromRGB(244, 114, 182), active = Color3.fromRGB(76, 28, 56), hover = Color3.fromRGB(60, 22, 44) },
+		{ name = "Arctic Ice", main = Color3.fromRGB(125, 211, 252), active = Color3.fromRGB(22, 58, 78), hover = Color3.fromRGB(18, 46, 62) },
+	}
+	for _, tp in ipairs(THEME_PRESETS) do
+		sBt(thP, "Theme: " .. tp.name, function()
+			currentThemeColor = tp.main
+			currentAccentGreen = tp.main
+			currentTabActiveBg = tp.active
+			currentButtonHoverBg = tp.hover
+
+			refreshAllThemeColors()
+			refreshTabVisuals()
+			ShowNotif("Themes", tp.name)
+		end)
+	end
+end)
+
+-- ====================================================================
+-- URUTAN PASTI SEMUA 12 TAB
+-- ====================================================================
+safeRun("TabsInit", function()
+	cTb("HOME", "Home")
+	cTb("RULES", "Rules")
+	cTb("MAINSCRIP", "MainScrip")
+	cTb("MUSIC", "Music")
+	cTb("PLAYER", "Player")
+	cTb("LIGHTING", "Lighting")
+	cTb("CINEMATIC", "Cinematic")
+	cTb("VISUAL", "Visual")
+	cTb("PARTICLES", "Particles")
+	cTb("BG & BTN IMG", "UIImages")
+	cTb("TOOLS", "ServerTools")
+	cTb("THEMES", "Themes")
+
+	selectTab("Home")
+	refreshAllThemeColors()
 end)
