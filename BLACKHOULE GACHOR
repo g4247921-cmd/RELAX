@@ -1,6 +1,6 @@
 --!strict
 -- Landscape Transparent UI + Draggable Watermark Icon + Auto-Scale Mobile/PC
--- Anti-Spam Pop Notif (Max 3 + Cooldown) + Clean Tween/Memory + Live Theme Tab BG + TweenService 360 Gradient
+-- Instant Auto-Detect Unanchored Parts + Anti-Spam Pop Notif + Live Theme Tab BG + TweenService 360 Gradient
 -- Core Logic: Attachment1 + Network Retain + Torque (100k) + AlignPosition (Resp 200)
 -- Watermark: By anjaszrelaxz and Bob
 
@@ -151,7 +151,7 @@ local savedCameraCFrame: CFrame? = nil
 
 local orbitAngle = 0
 local elapsedTime = 0
-local scanAccum = 0
+local repairAccum = 0
 local hookAttached = false
 local lastDetectedCount = 0
 local totalRopeDeleted = 0
@@ -388,30 +388,20 @@ local function countTracked(): number
 	return n
 end
 
-local function scanNearbyParts(notifyOnNew: boolean?): number
+-- Auto-detect semua part unanchored di Workspace (sampai MaxParts)
+local function autoDetectAllUnanchored(notifyOnNew: boolean?): number
 	if not Config.Enabled then return 0 end
-	local originRoot = getRoot(Config.TargetPlayer) or humanoidRootPart or getRoot(LocalPlayer)
-	if not originRoot then return 0 end
-
 	local currentCount = countTracked()
 	if currentCount >= Config.MaxParts then
 		lastDetectedCount = currentCount
 		return 0
 	end
 
-	local scanRange = math.max(Config.Radius * 1.8, 55)
-	local params = OverlapParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	if LocalPlayer.Character then
-		params.FilterDescendantsInstances = {LocalPlayer.Character}
-	end
-
 	local newlyAdded = 0
-	local hits = Workspace:GetPartBoundsInRadius(originRoot.Position, scanRange, params)
-	for _, item in ipairs(hits) do
+	for _, desc in ipairs(Workspace:GetDescendants()) do
 		if countTracked() >= Config.MaxParts then break end
-		if not trackedParts[item] then
-			if ForcePart(item) then
+		if desc:IsA("BasePart") and not desc.Anchored and not trackedParts[desc] then
+			if ForcePart(desc) then
 				newlyAdded += 1
 			end
 		end
@@ -419,7 +409,7 @@ local function scanNearbyParts(notifyOnNew: boolean?): number
 
 	local totalNow = countTracked()
 	if notifyOnNew and newlyAdded > 0 and pushPopNotif then
-		pushPopNotif("AUTO-DETECT PART", string.format("+%d part baru terdeteksi (Total: %d)", newlyAdded, totalNow), 3.0)
+		pushPopNotif("AUTO-DETECT PART", string.format("+%d part unanchored terkunci (Total: %d)", newlyAdded, totalNow), 3.0)
 	end
 	lastDetectedCount = totalNow
 	return newlyAdded
@@ -558,7 +548,7 @@ local function movePartsToPlayer(targetPlr: Player?)
 			Attachment1.WorldCFrame = targetRoot.CFrame * CFrame.new(0, 2, 0)
 		end)
 	end
-	local added = scanNearbyParts(false)
+	local added = autoDetectAllUnanchored(false)
 	if pushPopNotif then
 		pushPopNotif("PART -> PLAYER", string.format("Target @%s (+%d part)", targetPlr.Name, added), 1.5)
 	end
@@ -580,7 +570,7 @@ LocalPlayer.CharacterAdded:Connect(function()
 		resetCameraView()
 	end
 	if Config.Enabled then
-		scanNearbyParts(false)
+		autoDetectAllUnanchored(false)
 	end
 end)
 
@@ -730,13 +720,13 @@ local function buildUI()
 	table.clear(activeSpinTweens)
 	table.clear(allSpinGradients)
 
-	local existing = PlayerGui:FindFirstChild("AnjasCleanPopUI")
+	local existing = PlayerGui:FindFirstChild("AnjasInstantAutoDetectUI")
 	if existing then existing:Destroy() end
 
 	local th = currentTheme()
 
 	local gui = Instance.new("ScreenGui")
-	gui.Name = "AnjasCleanPopUI"
+	gui.Name = "AnjasInstantAutoDetectUI"
 	gui.ResetOnSpawn = false
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	gui.DisplayOrder = 100
@@ -1357,7 +1347,7 @@ local function buildUI()
 			toggleBtn.Text = "STATUS: ON"
 		end
 		setupAnchor()
-		local added = scanNearbyParts(false)
+		local added = autoDetectAllUnanchored(false)
 		local delRope = cleanMapRopesOnce(false)
 		if pushPopNotif then
 			pushPopNotif(
@@ -1420,7 +1410,7 @@ local function buildUI()
 		syncToggleButton()
 		if Config.Enabled then
 			setupAnchor()
-			local added = scanNearbyParts(false)
+			local added = autoDetectAllUnanchored(false)
 			local delRope = cleanMapRopesOnce(false)
 			if pushPopNotif then
 				pushPopNotif(
@@ -1939,21 +1929,19 @@ end)
 
 RunService.Heartbeat:Connect(function(dt: number)
 	local safeDt = math.min(dt, 0.05)
-	scanAccum += safeDt
+	repairAccum += safeDt
 
 	if not Config.Enabled then return end
 
-	if scanAccum >= 0.75 then
-		scanAccum = 0
-		scanNearbyParts(true)
-	end
-
-	for part in pairs(trackedParts) do
-		if not part or not part.Parent or part.Anchored then
-			trackedParts[part] = nil
-		else
-			if not (part:FindFirstChild("Attachment") and part:FindFirstChild("AlignPosition") and part:FindFirstChild("Torque")) then
-				ForcePart(part)
+	if repairAccum >= 0.4 then
+		repairAccum = 0
+		for part in pairs(trackedParts) do
+			if not part or not part.Parent or part.Anchored then
+				trackedParts[part] = nil
+			else
+				if not (part:FindFirstChild("Attachment") and part:FindFirstChild("AlignPosition") and part:FindFirstChild("Torque")) then
+					ForcePart(part)
+				end
 			end
 		end
 	end
