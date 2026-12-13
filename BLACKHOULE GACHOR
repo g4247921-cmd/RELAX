@@ -1,8 +1,8 @@
 --!strict
--- Landscape Transparent UI + Draggable Watermark Icon + Auto-Scale Mobile/PC
--- Instant Auto-Detect Unanchored Parts + Anti-Spam Pop Notif + Live Theme Tab BG + TweenService 360 Gradient
+-- Landscape Transparent UI + Draggable Blackhole Icon + Auto-Scale Mobile/PC
+-- Far-Map Scan & Direct Pull + Anti-Mental Velocity Dampening + Tightened Watermark
 -- Core Logic: Attachment1 + Network Retain + Torque (100k) + AlignPosition (Resp 200)
--- Watermark: By anjaszrelaxz and Bob
+-- Watermark: By anjaszrelaxz
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -13,6 +13,8 @@ local Workspace = game:GetService("Workspace")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local LOCKED_WATERMARK = "By anjaszrelaxz"
 
 --// =========================================================================
 --// THEMES & CONFIGURATION
@@ -117,7 +119,7 @@ local ThemePresets: {ThemePreset} = {
 local Config = {
 	Enabled = false,
 	Mode = "Orbit" :: PullMode,
-	Radius = 18,
+	Radius = 8,
 	Speed = 12,
 	MaxParts = 100,
 	AutoDeleteRope = true,
@@ -137,6 +139,21 @@ local function currentTheme(): ThemePreset
 	return ThemePresets[math.clamp(Config.ThemeIndex, 1, #ThemePresets)]
 end
 
+local function bindTightWatermark(inst: Instance)
+	pcall(function()
+		inst:SetAttribute("Creator", LOCKED_WATERMARK)
+		inst:SetAttribute("Author", "anjaszrelaxz")
+		inst:AddTag("AnjaszrelaxzWatermark")
+		inst.AttributeChanged:Connect(function(attrName: string)
+			if attrName == "Creator" and inst:GetAttribute("Creator") ~= LOCKED_WATERMARK then
+				inst:SetAttribute("Creator", LOCKED_WATERMARK)
+			elseif attrName == "Author" and inst:GetAttribute("Author") ~= "anjaszrelaxz" then
+				inst:SetAttribute("Author", "anjaszrelaxz")
+			end
+		end)
+	end)
+end
+
 local character: Model? = nil
 local humanoidRootPart: BasePart? = nil
 local Folder: Folder? = nil
@@ -151,7 +168,7 @@ local savedCameraCFrame: CFrame? = nil
 
 local orbitAngle = 0
 local elapsedTime = 0
-local repairAccum = 0
+local farScanAccum = 0
 local hookAttached = false
 local lastDetectedCount = 0
 local totalRopeDeleted = 0
@@ -163,7 +180,7 @@ local pushPopNotif: ((titleText: string, detailText: string, cooldownSec: number
 local playClickSound: (() -> ())? = nil
 
 --// =========================================================================
---// NETWORK & ANCHOR SYSTEM (CORE LOGIC)
+--// NETWORK & ANCHOR SYSTEM (CORE LOGIC + FAR PULL SUPPORT)
 --// =========================================================================
 local function getRoot(plr: Player?): BasePart?
 	local char = plr and plr.Character
@@ -176,6 +193,7 @@ local function safeSetSimulationRadius()
 		local fn = (getfenv() :: any).sethiddenproperty
 		if typeof(fn) == "function" then
 			fn(LocalPlayer, "SimulationRadius", math.huge)
+			fn(LocalPlayer, "MaxSimulationRadius", math.huge)
 		end
 	end)
 end
@@ -194,6 +212,7 @@ local function setupAnchor()
 	local f = Instance.new("Folder")
 	f.Name = "AnjasBlackholeFolder"
 	f.Parent = Workspace
+	bindTightWatermark(f)
 
 	local p = Instance.new("Part")
 	p.Name = "BlackholeAnchorPart"
@@ -202,6 +221,7 @@ local function setupAnchor()
 	p.Transparency = 1
 	p.Size = Vector3.new(1, 1, 1)
 	p.Parent = f
+	bindTightWatermark(p)
 
 	local att1 = Instance.new("Attachment")
 	att1.Name = "Attachment1"
@@ -250,7 +270,7 @@ end
 local Network = initNetwork()
 
 --// =========================================================================
---// ROPE / ROD / SPRING DELETE & FORCEPART LOGIC
+--// ROPE / ROD / SPRING DELETE & FORCEPART LOGIC (FAR SCAN + ANTI-MENTAL)
 --// =========================================================================
 local function isRopeLikeConstraint(inst: Instance): boolean
 	return inst:IsA("RopeConstraint") or inst:IsA("RodConstraint") or inst:IsA("SpringConstraint")
@@ -292,6 +312,23 @@ local function isInCharacter(part: BasePart): boolean
 	return false
 end
 
+local function isWoodOrLogPart(part: BasePart): boolean
+	local n = string.lower(part.Name)
+	if string.find(n, "wood") or string.find(n, "log") or string.find(n, "plank")
+		or string.find(n, "timber") or string.find(n, "kayu") or string.find(n, "tree") then
+		return true
+	end
+	local p = part.Parent
+	if p then
+		local pn = string.lower(p.Name)
+		if string.find(pn, "wood") or string.find(pn, "log") or string.find(pn, "plank")
+			or string.find(pn, "timber") or string.find(pn, "kayu") or string.find(pn, "tree") then
+			return true
+		end
+	end
+	return false
+end
+
 local function canTargetPart(v: Instance): BasePart?
 	if not v:IsA("BasePart") then return nil end
 	if v.Anchored then return nil end
@@ -303,6 +340,65 @@ local function canTargetPart(v: Instance): BasePart?
 		return nil
 	end
 	return v
+end
+
+local function clampPartVelocityAntiMental(part: BasePart)
+	local baseRoot = getRoot(Config.TargetPlayer) or humanoidRootPart or getRoot(LocalPlayer)
+	local dist = baseRoot and (part.Position - baseRoot.Position).Magnitude or 999
+	local maxSpeedAllowed = (dist <= math.max(6, Config.Radius + 4)) and 42 or 125
+
+	pcall(function()
+		part.CanCollide = false
+		local lv = part.AssemblyLinearVelocity
+		if lv.Magnitude > maxSpeedAllowed then
+			part.AssemblyLinearVelocity = lv.Unit * maxSpeedAllowed
+		end
+		local av = part.AssemblyAngularVelocity
+		if av.Magnitude > 18 then
+			part.AssemblyAngularVelocity = av.Unit * 18
+		end
+	end)
+end
+
+local function ensureRigOnTrackedPart(part: BasePart)
+	if not Attachment1 or not Attachment1.Parent then
+		setupAnchor()
+	end
+	if not Attachment1 then return end
+
+	clampPartVelocityAntiMental(part)
+
+	local att2 = part:FindFirstChild("Attachment") :: Attachment?
+	if not att2 or not att2:IsA("Attachment") then
+		if att2 then pcall(function() att2:Destroy() end) end
+		att2 = Instance.new("Attachment")
+		att2.Name = "Attachment"
+		att2.Parent = part
+	end
+
+	local trq = part:FindFirstChild("Torque") :: Torque?
+	if not trq or not trq:IsA("Torque") then
+		if trq then pcall(function() trq:Destroy() end) end
+		trq = Instance.new("Torque")
+		trq.Name = "Torque"
+		trq.Parent = part
+	end
+	trq.Torque = Vector3.new(100000, 100000, 100000)
+	trq.Attachment0 = att2
+
+	local ap = part:FindFirstChild("AlignPosition") :: AlignPosition?
+	if not ap or not ap:IsA("AlignPosition") then
+		if ap then pcall(function() ap:Destroy() end) end
+		ap = Instance.new("AlignPosition")
+		ap.Name = "AlignPosition"
+		ap.Parent = part
+	end
+	ap.RigidityEnabled = false
+	ap.MaxForce = 9999999999999999
+	ap.MaxVelocity = math.huge
+	ap.Responsiveness = 200
+	ap.Attachment0 = att2
+	ap.Attachment1 = Attachment1
 end
 
 local function ForcePart(v: Instance): boolean
@@ -322,6 +418,8 @@ local function ForcePart(v: Instance): boolean
 			or x:IsA("BodyThrust")
 			or x:IsA("BodyVelocity")
 			or x:IsA("RocketPropulsion")
+			or x:IsA("WeldConstraint")
+			or x:IsA("Weld")
 		then
 			pcall(function() x:Destroy() end)
 		end
@@ -342,6 +440,7 @@ local function ForcePart(v: Instance): boolean
 	pcall(function()
 		part.CanCollide = false
 		part.AssemblyAngularVelocity = Vector3.zero
+		part.AssemblyLinearVelocity = Vector3.zero
 	end)
 
 	local Torque = Instance.new("Torque")
@@ -355,6 +454,7 @@ local function ForcePart(v: Instance): boolean
 
 	local AlignPosition = Instance.new("AlignPosition")
 	AlignPosition.Name = "AlignPosition"
+	AlignPosition.RigidityEnabled = false
 	AlignPosition.MaxForce = 9999999999999999
 	AlignPosition.MaxVelocity = math.huge
 	AlignPosition.Responsiveness = 200
@@ -379,7 +479,7 @@ end
 local function countTracked(): number
 	local n = 0
 	for p in pairs(trackedParts) do
-		if p and p.Parent and not p.Anchored then
+		if p and p.Parent then
 			n += 1
 		else
 			trackedParts[p] = nil
@@ -388,28 +488,63 @@ local function countTracked(): number
 	return n
 end
 
--- Auto-detect semua part unanchored di Workspace (sampai MaxParts)
+-- Scan seluruh map (jarak jauh maupun dekat) & langsung kunci/tarik ke arah kita
 local function autoDetectAllUnanchored(notifyOnNew: boolean?): number
 	if not Config.Enabled then return 0 end
+	safeSetSimulationRadius()
+	pcall(function()
+		LocalPlayer.ReplicationFocus = Workspace
+	end)
+
 	local currentCount = countTracked()
 	if currentCount >= Config.MaxParts then
 		lastDetectedCount = currentCount
 		return 0
 	end
 
-	local newlyAdded = 0
+	local baseRoot = getRoot(Config.TargetPlayer) or humanoidRootPart or getRoot(LocalPlayer)
+	local originPos = baseRoot and baseRoot.Position or Vector3.zero
+
+	local priorityWood: {BasePart} = {}
+	local otherParts: {BasePart} = {}
+
 	for _, desc in ipairs(Workspace:GetDescendants()) do
-		if countTracked() >= Config.MaxParts then break end
 		if desc:IsA("BasePart") and not desc.Anchored and not trackedParts[desc] then
-			if ForcePart(desc) then
-				newlyAdded += 1
+			if canTargetPart(desc) then
+				if isWoodOrLogPart(desc) then
+					table.insert(priorityWood, desc)
+				else
+					table.insert(otherParts, desc)
+				end
 			end
+		end
+	end
+
+	table.sort(priorityWood, function(a: BasePart, b: BasePart)
+		return (a.Position - originPos).Magnitude > (b.Position - originPos).Magnitude
+	end)
+	table.sort(otherParts, function(a: BasePart, b: BasePart)
+		return (a.Position - originPos).Magnitude > (b.Position - originPos).Magnitude
+	end)
+
+	local newlyAdded = 0
+	for _, woodPart in ipairs(priorityWood) do
+		if countTracked() >= Config.MaxParts then break end
+		if ForcePart(woodPart) then
+			newlyAdded += 1
+		end
+	end
+
+	for _, anyPart in ipairs(otherParts) do
+		if countTracked() >= Config.MaxParts then break end
+		if ForcePart(anyPart) then
+			newlyAdded += 1
 		end
 	end
 
 	local totalNow = countTracked()
 	if notifyOnNew and newlyAdded > 0 and pushPopNotif then
-		pushPopNotif("AUTO-DETECT PART", string.format("+%d part unanchored terkunci (Total: %d)", newlyAdded, totalNow), 3.0)
+		pushPopNotif("FAR SCAN & PULL", string.format("+%d part jauh terkunci (Total: %d)", newlyAdded, totalNow), 3.0)
 	end
 	lastDetectedCount = totalNow
 	return newlyAdded
@@ -570,12 +705,16 @@ LocalPlayer.CharacterAdded:Connect(function()
 		resetCameraView()
 	end
 	if Config.Enabled then
-		autoDetectAllUnanchored(false)
+		for part in pairs(trackedParts) do
+			if part and part.Parent then
+				ensureRigOnTrackedPart(part)
+			end
+		end
 	end
 end)
 
 --// =========================================================================
---// UI HELPERS (CLICK SOUND + TWEEN 360 GRADIENT + LIVE TAB BG + ANTI-SPAM POP)
+--// UI HELPERS (CLICK SOUND + TWEEN 360 GRADIENT + LIVE TAB BG + FAST TOGGLE)
 --// =========================================================================
 local function createCorner(parent: Instance, radius: number): UICorner
 	local c = Instance.new("UICorner")
@@ -699,7 +838,7 @@ local function makeDraggable(
 	table.insert(activeConnections, UserInputService.InputChanged:Connect(function(input: InputObject)
 		if dragging and input == activeInput then
 			local delta = input.Position - startMouse
-			if delta.Magnitude > 6 then
+			if delta.Magnitude > 12 then
 				moved = true
 			end
 			local div = math.max(0.1, uiScale.Scale)
@@ -720,17 +859,18 @@ local function buildUI()
 	table.clear(activeSpinTweens)
 	table.clear(allSpinGradients)
 
-	local existing = PlayerGui:FindFirstChild("AnjasInstantAutoDetectUI")
+	local existing = PlayerGui:FindFirstChild("AnjasBlackholeTightUI")
 	if existing then existing:Destroy() end
 
 	local th = currentTheme()
 
 	local gui = Instance.new("ScreenGui")
-	gui.Name = "AnjasInstantAutoDetectUI"
+	gui.Name = "AnjasBlackholeTightUI"
 	gui.ResetOnSpawn = false
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	gui.DisplayOrder = 100
 	gui.Parent = PlayerGui
+	bindTightWatermark(gui)
 
 	local clickSound = Instance.new("Sound")
 	clickSound.Name = "AnjasClickSound"
@@ -751,6 +891,7 @@ local function buildUI()
 	notifHolder.Size = UDim2.fromOffset(275, 190)
 	notifHolder.Position = UDim2.new(1, -290, 0, 16)
 	notifHolder.BackgroundTransparency = 1
+	notifHolder.ZIndex = 15
 	notifHolder.Parent = gui
 
 	local notifList = Instance.new("UIListLayout")
@@ -873,40 +1014,46 @@ local function buildUI()
 		table.insert(activeConnections, Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(refreshScale))
 	end
 
+	-- Icon toggle emote blackhole + watermark terkunci
 	local iconBtn = Instance.new("TextButton")
-	iconBtn.Name = "WatermarkIcon"
-	iconBtn.Size = UDim2.fromOffset(166, 48)
-	iconBtn.Position = UDim2.new(0, 16, 0.5, -24)
+	iconBtn.Name = "BlackholeToggleIcon"
+	iconBtn.Size = UDim2.fromOffset(166, 50)
+	iconBtn.Position = UDim2.new(0, 16, 0.5, -25)
 	iconBtn.BackgroundColor3 = th.GlassBg
 	iconBtn.BackgroundTransparency = 0.35
 	iconBtn.AutoButtonColor = false
 	iconBtn.Text = ""
 	iconBtn.Active = true
+	iconBtn.ZIndex = 20
 	iconBtn.Parent = gui
+	bindTightWatermark(iconBtn)
 	createCorner(iconBtn, 12)
 	local iconStroke = createBorderStroke(iconBtn, 2.2, Color3.new(1, 1, 1), 0.1)
 	attachTween360Gradient(iconStroke, 3.2)
 
 	local iconTitle = Instance.new("TextLabel")
-	iconTitle.Size = UDim2.new(1, -8, 0, 20)
+	iconTitle.Size = UDim2.new(1, -8, 0, 22)
 	iconTitle.Position = UDim2.fromOffset(4, 4)
 	iconTitle.BackgroundTransparency = 1
-	iconTitle.Text = "RLX MULTI MODE"
+	iconTitle.Text = "🕳️⚫ BLACKHOLE"
 	iconTitle.TextColor3 = th.Accent
-	iconTitle.TextSize = 11
+	iconTitle.TextSize = 12
 	iconTitle.Font = Enum.Font.GothamBold
+	iconTitle.ZIndex = 21
 	iconTitle.Parent = iconBtn
 	addTextStroke(iconTitle, 1.3)
 
 	local iconWm = Instance.new("TextLabel")
 	iconWm.Size = UDim2.new(1, -8, 0, 16)
-	iconWm.Position = UDim2.fromOffset(4, 24)
+	iconWm.Position = UDim2.fromOffset(4, 26)
 	iconWm.BackgroundTransparency = 1
-	iconWm.Text = "By anjaszrelaxz and Bob"
+	iconWm.Text = LOCKED_WATERMARK
 	iconWm.TextColor3 = th.Highlight
 	iconWm.TextSize = 10
 	iconWm.Font = Enum.Font.GothamBold
+	iconWm.ZIndex = 21
 	iconWm.Parent = iconBtn
+	bindTightWatermark(iconWm)
 	addTextStroke(iconWm, 1.3)
 
 	local mainFrame = Instance.new("Frame")
@@ -917,7 +1064,9 @@ local function buildUI()
 	mainFrame.BackgroundTransparency = 0.65
 	mainFrame.BorderSizePixel = 0
 	mainFrame.Active = true
+	mainFrame.ZIndex = 10
 	mainFrame.Parent = gui
+	bindTightWatermark(mainFrame)
 	createCorner(mainFrame, 16)
 	local mainStroke = createBorderStroke(mainFrame, 2.2, Color3.new(1, 1, 1), 0.15)
 	attachTween360Gradient(mainStroke, 4.2)
@@ -939,7 +1088,7 @@ local function buildUI()
 	hTitle.Position = UDim2.fromOffset(16, 4)
 	hTitle.BackgroundTransparency = 1
 	hTitle.TextXAlignment = Enum.TextXAlignment.Left
-	hTitle.Text = "WOOD AND PART CONTROLLER"
+	hTitle.Text = "🕳️ WOOD AND PART BLACKHOLE"
 	hTitle.TextColor3 = Config.Text
 	hTitle.TextSize = 13
 	hTitle.Font = Enum.Font.GothamBold
@@ -951,11 +1100,12 @@ local function buildUI()
 	hWm.Position = UDim2.fromOffset(16, 25)
 	hWm.BackgroundTransparency = 1
 	hWm.TextXAlignment = Enum.TextXAlignment.Left
-	hWm.Text = "By anjaszrelaxz and Bob"
+	hWm.Text = LOCKED_WATERMARK
 	hWm.TextColor3 = th.Accent
 	hWm.TextSize = 10
 	hWm.Font = Enum.Font.GothamBold
 	hWm.Parent = header
+	bindTightWatermark(hWm)
 	addTextStroke(hWm, 1.3)
 
 	local minBtn = Instance.new("TextButton")
@@ -967,6 +1117,7 @@ local function buildUI()
 	minBtn.TextColor3 = Config.Text
 	minBtn.TextSize = 16
 	minBtn.Font = Enum.Font.GothamBold
+	minBtn.ZIndex = 12
 	minBtn.Parent = header
 	createCorner(minBtn, 8)
 	createBorderStroke(minBtn, 1.2, th.Stroke, 0.25)
@@ -975,34 +1126,27 @@ local function buildUI()
 	local function setOpen(open: boolean)
 		Config.IsMinimized = not open
 		if open then
+			mainFrame.Size = UDim2.fromOffset(LAND_W, LAND_H)
 			mainFrame.Visible = true
-			mainFrame.Size = UDim2.fromOffset(LAND_W - 36, LAND_H - 24)
-			TweenService:Create(mainFrame, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-				Size = UDim2.fromOffset(LAND_W, LAND_H)
-			}):Play()
 			if pushPopNotif then
 				pushPopNotif("UI OPENED", "Panel kontrol terbuka", 1.0)
 			end
 		else
-			local tw = TweenService:Create(mainFrame, TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {
-				Size = UDim2.fromOffset(LAND_W - 36, LAND_H - 34)
-			})
-			tw:Play()
-			tw.Completed:Once(function()
-				if Config.IsMinimized then
-					mainFrame.Visible = false
-				end
-			end)
+			mainFrame.Visible = false
 			if pushPopNotif then
-				pushPopNotif("UI MINIMIZED", "Klik icon untuk membuka lagi", 1.0)
+				pushPopNotif("UI MINIMIZED", "Klik icon 🕳️ untuk membuka lagi", 1.0)
 			end
 		end
 	end
 
-	makeDraggable(iconBtn, iconBtn, uiScale, function()
+	local function handleIconToggle()
 		playClickSound()
 		setOpen(Config.IsMinimized)
-	end)
+	end
+
+	makeDraggable(iconBtn, iconBtn, uiScale, handleIconToggle)
+	iconBtn.Activated:Connect(handleIconToggle)
+
 	makeDraggable(header, mainFrame, uiScale, nil)
 	minBtn.MouseButton1Click:Connect(function()
 		playClickSound()
@@ -1331,7 +1475,7 @@ local function buildUI()
 	scanNowBtn.Position = UDim2.fromOffset(8, 52)
 	scanNowBtn.BackgroundColor3 = th.TabIdle
 	scanNowBtn.BackgroundTransparency = 0
-	scanNowBtn.Text = "SCAN PART & HAPUS ROPE"
+	scanNowBtn.Text = "SCAN JAUH & TARIK"
 	scanNowBtn.TextColor3 = Config.Text
 	scanNowBtn.TextSize = 10
 	scanNowBtn.Font = Enum.Font.GothamBold
@@ -1351,8 +1495,8 @@ local function buildUI()
 		local delRope = cleanMapRopesOnce(false)
 		if pushPopNotif then
 			pushPopNotif(
-				"SCAN SELESAI",
-				string.format("+%d part | Rope dihapus: %d", added, delRope),
+				"SCAN JAUH SELESAI",
+				string.format("+%d part ditarik | Rope dihapus: %d", added, delRope),
 				1.2
 			)
 		end
@@ -1385,11 +1529,12 @@ local function buildUI()
 	statusCard.BackgroundColor3 = th.GlassBg
 	statusCard.BackgroundTransparency = 0.5
 	statusCard.TextWrapped = true
-	statusCard.Text = "Auto-Detect: 0 Part | Rope Hapus: 0\nMode: Orbit | Target: Self\nBy anjaszrelaxz and Bob"
+	statusCard.Text = "Auto-Detect: 0 Part | Rope Hapus: 0\nMode: Orbit | Target: Self\n" .. LOCKED_WATERMARK
 	statusCard.TextColor3 = Config.Text
 	statusCard.TextSize = 10
 	statusCard.Font = Enum.Font.GothamBold
 	statusCard.Parent = rightCard
+	bindTightWatermark(statusCard)
 	createCorner(statusCard, 8)
 	addTextStroke(statusCard, 1.3)
 	attachTween360Gradient(statusCard, 6.5)
@@ -1431,7 +1576,7 @@ local function buildUI()
 		playClickSound()
 		Config.Enabled = false
 		Config.Mode = "Orbit"
-		Config.Radius = 18
+		Config.Radius = 8
 		Config.Speed = 12
 		Config.MaxParts = 100
 		Config.TargetPlayer = nil
@@ -1536,10 +1681,12 @@ local function buildUI()
 
 		iconBtn.BackgroundColor3 = t.GlassBg
 		iconTitle.TextColor3 = t.Accent
+		iconWm.Text = LOCKED_WATERMARK
 		iconWm.TextColor3 = t.Highlight
 
 		mainFrame.BackgroundColor3 = t.GlassBg
 		header.BackgroundColor3 = t.GlassCard
+		hWm.Text = LOCKED_WATERMARK
 		hWm.TextColor3 = t.Accent
 		minBtn.BackgroundColor3 = t.GlassCard
 		local minSt = minBtn:FindFirstChildOfClass("UIStroke")
@@ -1853,14 +2000,21 @@ local function buildUI()
 		statusAccum += math.min(dt, 0.05)
 		if statusAccum >= 0.35 then
 			statusAccum = 0
+			if iconWm and iconWm.Parent and iconWm.Text ~= LOCKED_WATERMARK then
+				iconWm.Text = LOCKED_WATERMARK
+			end
+			if hWm and hWm.Parent and hWm.Text ~= LOCKED_WATERMARK then
+				hWm.Text = LOCKED_WATERMARK
+			end
 			if statusCard and statusCard.Parent then
 				local targetLabel = Config.TargetPlayer and ("@" .. Config.TargetPlayer.Name) or "Self"
 				statusCard.Text = string.format(
-					"Auto-Detect: %d Part | Rope Hapus: %d\nMode: %s | Target: %s\nBy anjaszrelaxz and Bob",
+					"Auto-Detect: %d Part | Rope Hapus: %d\nMode: %s | Target: %s\n%s",
 					countTracked(),
 					totalRopeDeleted,
 					Config.Mode,
-					targetLabel
+					targetLabel,
+					LOCKED_WATERMARK
 				)
 			end
 		end
@@ -1872,7 +2026,7 @@ end
 buildUI()
 
 --// =========================================================================
---// RENDERSTEPPED ATTACHMENT1 & HEARTBEAT LOOP (SMOOTH 7 MODES)
+--// RENDERSTEPPED ATTACHMENT1 & HEARTBEAT LOOP (FAR PULL + STICKY LOCK)
 --// =========================================================================
 RunService.RenderStepped:Connect(function(dt: number)
 	local safeDt = math.min(dt, 0.05)
@@ -1896,30 +2050,30 @@ RunService.RenderStepped:Connect(function(dt: number)
 	if not baseRoot then return end
 
 	orbitAngle = (orbitAngle + math.rad(Config.Speed * 16) * safeDt) % (math.pi * 2)
-	local r = math.max(1, Config.Radius)
+	local r = math.max(1.5, Config.Radius)
 	local basePos = baseRoot.Position
 
 	local targetPos: Vector3
 	if Config.Mode == "Orbit" then
 		targetPos = basePos + Vector3.new(math.cos(orbitAngle) * r, 0, math.sin(orbitAngle) * r)
 	elseif Config.Mode == "SuperRing" then
-		targetPos = basePos + Vector3.new(math.cos(orbitAngle) * r, math.sin(orbitAngle * 2) * 2.5, math.sin(orbitAngle) * r)
+		targetPos = basePos + Vector3.new(math.cos(orbitAngle) * r, math.sin(orbitAngle * 2) * math.min(2.5, r * 0.35), math.sin(orbitAngle) * r)
 	elseif Config.Mode == "Vortex" then
-		local vRadius = r * 0.75
-		local vHeight = ((elapsedTime * math.clamp(Config.Speed, 1, 80) * 0.35) % 12) - 2
+		local vRadius = math.max(1.5, r * 0.75)
+		local vHeight = ((elapsedTime * math.clamp(Config.Speed, 1, 80) * 0.35) % 10) - 1.5
 		targetPos = basePos + Vector3.new(math.cos(orbitAngle * 1.3) * vRadius, vHeight, math.sin(orbitAngle * 1.3) * vRadius)
 	elseif Config.Mode == "Wave" then
-		local waveY = math.sin(elapsedTime * math.clamp(Config.Speed, 1, 60) * 0.4) * (r * 0.35)
+		local waveY = math.sin(elapsedTime * math.clamp(Config.Speed, 1, 60) * 0.4) * math.max(0.5, r * 0.3)
 		targetPos = basePos + Vector3.new(math.cos(orbitAngle) * r, waveY, math.sin(orbitAngle) * r)
 	elseif Config.Mode == "Spiral" then
-		local spRadius = r * (0.35 + 0.65 * (0.5 + 0.5 * math.sin(elapsedTime * 1.8)))
-		targetPos = basePos + Vector3.new(math.cos(orbitAngle * 1.5) * spRadius, math.cos(orbitAngle * 2) * 2, math.sin(orbitAngle * 1.5) * spRadius)
+		local spRadius = math.max(1.5, r * (0.4 + 0.6 * (0.5 + 0.5 * math.sin(elapsedTime * 1.8))))
+		targetPos = basePos + Vector3.new(math.cos(orbitAngle * 1.5) * spRadius, math.cos(orbitAngle * 2) * 1.5, math.sin(orbitAngle * 1.5) * spRadius)
 	elseif Config.Mode == "Helix" then
-		local hY = math.sin(elapsedTime * math.clamp(Config.Speed, 1, 60) * 0.3) * 6
+		local hY = math.sin(elapsedTime * math.clamp(Config.Speed, 1, 60) * 0.3) * 4.5
 		targetPos = basePos + Vector3.new(math.cos(orbitAngle) * r, hY, -math.sin(orbitAngle) * r)
 	else -- Pulse
-		local pulseR = r * (0.4 + 0.6 * math.abs(math.sin(elapsedTime * math.clamp(Config.Speed, 1, 60) * 0.2)))
-		targetPos = basePos + Vector3.new(math.cos(orbitAngle) * pulseR, 1, math.sin(orbitAngle) * pulseR)
+		local pulseR = math.max(1.5, r * (0.45 + 0.55 * math.abs(math.sin(elapsedTime * math.clamp(Config.Speed, 1, 60) * 0.2))))
+		targetPos = basePos + Vector3.new(math.cos(orbitAngle) * pulseR, 0.8, math.sin(orbitAngle) * pulseR)
 	end
 
 	pcall(function()
@@ -1928,21 +2082,21 @@ RunService.RenderStepped:Connect(function(dt: number)
 end)
 
 RunService.Heartbeat:Connect(function(dt: number)
-	local safeDt = math.min(dt, 0.05)
-	repairAccum += safeDt
-
 	if not Config.Enabled then return end
 
-	if repairAccum >= 0.4 then
-		repairAccum = 0
-		for part in pairs(trackedParts) do
-			if not part or not part.Parent or part.Anchored then
-				trackedParts[part] = nil
-			else
-				if not (part:FindFirstChild("Attachment") and part:FindFirstChild("AlignPosition") and part:FindFirstChild("Torque")) then
-					ForcePart(part)
-				end
-			end
+	farScanAccum += math.min(dt, 0.05)
+	if farScanAccum >= 1.25 then
+		farScanAccum = 0
+		if countTracked() < Config.MaxParts then
+			autoDetectAllUnanchored(false)
+		end
+	end
+
+	for part in pairs(trackedParts) do
+		if not part or not part.Parent then
+			trackedParts[part] = nil
+		else
+			ensureRigOnTrackedPart(part)
 		end
 	end
 end)
